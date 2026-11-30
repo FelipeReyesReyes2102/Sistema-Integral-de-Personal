@@ -32,7 +32,7 @@ export default function Empleados() {
   useEffect(() => { api('/politica').then((p) => setQrSede(!!p.caseta_qr)).catch(() => {}) }, [])
   const [temporal, setTemporal] = useState(null) // usuario con contraseña temporal recién generada
   const [importar, setImportar] = useState(false)
-  const [sel, setSel] = useState(() => new Set())  // empleados elegidos para restablecer su contraseña
+  const [sel, setSel] = useState(() => new Set())  // empleados elegidos (tarjetas y restablecer contraseña)
   const [masivo, setMasivo] = useState(false)
   const [tarjetas, setTarjetas] = useState(false)  // imprimir tarjetas (gafetes) con foto y QR
 
@@ -66,8 +66,10 @@ export default function Empleados() {
   }
 
   const f = (k) => (e) => setFiltros({ ...filtros, [k]: e.target.value })
-  const elegibles = lista.filter((u) => u.activo && u.id !== user.id && u.puede_usar_password !== false
-    && (u.rol !== 'superadmin' || soySuper))
+  // Cualquiera activo se puede elegir (p. ej. para imprimir su tarjeta); la contraseña solo se restablece a quien aplica
+  const elegibles = lista.filter((u) => u.activo)
+  const conPassword = (u) => u.id !== user.id && u.puede_usar_password !== false && (u.rol !== 'superadmin' || soySuper)
+  const paraPassword = elegibles.filter((u) => sel.has(u.id) && conPassword(u))
   const todos = elegibles.length > 0 && elegibles.every((u) => sel.has(u.id))
   const marcar = (id) => setSel((s0) => { const n = new Set(s0); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const marcarTodos = () => setSel((s0) => {
@@ -91,7 +93,9 @@ export default function Empleados() {
         <div className="espacio" />
         {sel.size > 0 && (
           <span className="fila" style={{ gap: 6 }}>
-            <button className="btn" onClick={() => setMasivo(true)}><KeyRound size={16} /> Restablecer contraseña ({sel.size})</button>
+            <button className="btn" onClick={() => setMasivo(true)} disabled={!paraPassword.length}
+              title={paraPassword.length < sel.size ? 'No aplica a tu propio usuario ni a quienes entran solo con Microsoft' : ''}>
+              <KeyRound size={16} /> Restablecer contraseña ({paraPassword.length})</button>
             <button className="btn btn-sm" onClick={() => setSel(new Set())} title="Quitar la selección">Quitar selección</button>
           </span>
         )}
@@ -172,7 +176,7 @@ export default function Empleados() {
       {editar && <FormEmpleado inicial={editar} turnos={turnos} grupos={grupos} estado={estado} soySuper={soySuper} sedes={user.sedes || []}
         onClose={() => setEditar(null)}
         onSaved={(creado) => { setEditar(null); cargar(); if (creado?.password_temporal) setTemporal(creado) }} />}
-      {masivo && <RestablecerVarios usuarios={lista.filter((u) => sel.has(u.id))} onClose={(hecho) => { setMasivo(false); if (hecho) { setSel(new Set()); cargar() } }} />}
+      {masivo && <RestablecerVarios usuarios={paraPassword} onClose={(hecho) => { setMasivo(false); if (hecho) { setSel(new Set()); cargar() } }} />}
       {tarjetas && <TarjetasEmpleados seleccionados={lista.filter((u) => sel.has(u.id))} lista={lista} onClose={() => setTarjetas(false)} />}
       {temporal && <PasswordTemporal usuario={temporal} onClose={() => setTemporal(null)} />}
       {importar && <ImportarEmpleados onClose={() => setImportar(false)} onImportado={cargar} />}

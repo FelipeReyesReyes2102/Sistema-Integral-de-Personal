@@ -13,7 +13,7 @@ function tarjetaHtml(t, qr, op, origen) {
     ? `<img class="foto" src="${origen}/api/usuarios/${t.id}/foto" alt="">`
     : `<div class="foto sin">${esc(iniciales(t.nombre))}</div>`
   return `<div class="t">
-    <div class="cab"><span class="logo"><img src="${origen}/logo-otek.png" alt="O-tek"></span><span class="sis">SIP-O</span></div>
+    <div class="cab"><span class="logo"><img src="${origen}/logo-otek.png" alt="O-tek"></span></div>
     ${foto}
     <div class="nom">${esc(t.nombre)}</div>
     ${op.puesto && t.puesto ? `<div class="pue">${esc(t.puesto)}</div>` : ''}
@@ -28,9 +28,8 @@ const CSS = `
 .hoja{display:grid;grid-template-columns:repeat(3,54mm);gap:5mm;justify-content:center;padding:0}
 .t{width:54mm;height:85.6mm;border:.2mm dashed #b8c0cc;border-radius:3mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;
   background:#fff;break-inside:avoid;page-break-inside:avoid;position:relative}
-.cab{width:100%;height:12mm;background:#1b2a4a;display:flex;align-items:center;justify-content:space-between;padding:0 3mm}
+.cab{width:100%;height:12mm;background:#1b2a4a;display:flex;align-items:center;justify-content:center;padding:0 3mm}
 .logo{background:#fff;border-radius:1.5mm;padding:.8mm 1.5mm;display:flex}.logo img{height:6mm;display:block}
-.sis{color:#fff;font-weight:700;font-size:10pt;letter-spacing:.5pt}
 .foto{width:24mm;height:24mm;border-radius:50%;object-fit:cover;margin-top:3mm;border:.8mm solid #1b2a4a;background:#e9edf3}
 .foto.sin{display:flex;align-items:center;justify-content:center;font-size:16pt;font-weight:700;color:#1b2a4a}
 .nom{font-weight:700;font-size:9.5pt;line-height:1.15;text-align:center;padding:0 3mm;margin-top:2mm;max-height:8.6mm;overflow:hidden}
