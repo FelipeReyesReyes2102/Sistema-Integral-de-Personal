@@ -107,6 +107,11 @@ class Sede(Base):
     ubicacion_microsoft: Mapped[str | None] = mapped_column(String(200), unique=True)
     zona_horaria: Mapped[str] = mapped_column(String(60), default=ZONA_HORARIA_DEFECTO)
     activa: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Programación de semanas de la sede (la usan todos sus grupos «Por semanas»): días base de cada semana
+    # ("0,1,2,3" = lunes a jueves) y, en semanas_programadas, las semanas que son distintas
+    dias_semana_base: Mapped[str | None] = mapped_column(String(20))
+    semanas_programadas: Mapped[list["SemanaSede"]] = relationship(cascade="all, delete-orphan", lazy="selectin",
+                                                                   order_by="SemanaSede.lunes")
     # Avisos a caseta de esta sede (el servidor de correo es común a todas)
     caseta_activo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     caseta_destinatarios: Mapped[str] = mapped_column(Text, default="")
@@ -232,10 +237,21 @@ class HorarioEspecial(Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class GrupoSemana(Base):
-    """Días de trabajo de un grupo en una semana concreta (lunes a domingo), programados por GH.
+class SemanaSede(Base):
+    """Días de trabajo de una semana concreta (lunes a domingo) en la sede, programados por GH una sola vez.
 
-    Reemplazan a los del ciclo del grupo en esa semana; las semanas sin programar siguen el ciclo."""
+    Los toman todos los grupos «Por semanas» de la sede; las semanas sin programar usan los días base."""
+    __tablename__ = "semanas_sede"
+    __table_args__ = (UniqueConstraint("sede_id", "lunes", name="uq_semana_sede"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sede_id: Mapped[int] = mapped_column(ForeignKey("sedes.id", ondelete="CASCADE"), index=True)
+    lunes: Mapped[date] = mapped_column(Date)
+    dias: Mapped[str] = mapped_column(String(20), default="")   # "0,1,2,3" (0 = lunes); vacío = no se trabaja
+
+
+class GrupoSemana(Base):
+    """Sin uso: la programación por grupo se movió a la sede (SemanaSede). Se conserva la tabla con sus datos."""
     __tablename__ = "grupos_semanas"
     __table_args__ = (UniqueConstraint("grupo_id", "lunes", name="uq_grupo_semana"),)
 
@@ -272,9 +288,7 @@ class Grupo(Base):
 
     miembros: Mapped[list["Usuario"]] = relationship(back_populates="grupo")
     sede: Mapped[Sede | None] = relationship()
-    # Semanas programadas a mano (reemplazan al ciclo en esa semana)
-    semanas_programadas: Mapped[list["GrupoSemana"]] = relationship(cascade="all, delete-orphan", lazy="selectin",
-                                                                    order_by="GrupoSemana.lunes")
+
     # Jefes del grupo: cualquiera de ellos ve a los integrantes en Mi equipo y aprueba sus solicitudes
     jefes: Mapped[list["Usuario"]] = relationship(secondary="grupos_jefes", order_by="Usuario.nombre", viewonly=True)
     subgrupos: Mapped[list["Subgrupo"]] = relationship(back_populates="grupo", order_by="Subgrupo.nombre",

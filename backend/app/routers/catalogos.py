@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import horarios
-from ..models import ROL_PLANTA, Festivo, Grupo, GrupoJefe, GrupoSemana, HorarioEspecial, Subgrupo, SubgrupoJefe, ReglaAntiguedad, Sede, Turno, TurnoDia, Usuario
+from ..models import ROL_PLANTA, Festivo, Grupo, GrupoJefe, HorarioEspecial, Subgrupo, SubgrupoJefe, ReglaAntiguedad, Sede, SemanaSede, Turno, TurnoDia, Usuario
 from ..schemas import (
     AsignarJefes, AsignarMiembros, FestivoIn, FestivoOut, GrupoIn, GrupoOut, ReglaIn, ReglaOut, SubgrupoIn, SubgrupoOut,
     TurnoIn, TurnoOut,
@@ -156,65 +156,67 @@ def _semanas_del_anio(anio: int) -> list[date]:
     return res
 
 
-def _ciclo_grupo(g: Grupo):
-    from .. import reglas
-    return reglas.Ciclo(tipo=g.tipo_ciclo, dias_semana=reglas.parse_dias_semana(g.dias_semana),
-                        dias_trabajo=g.dias_trabajo, dias_descanso=g.dias_descanso, fecha_inicio=g.fecha_inicio_ciclo)
+def _sede_activa(db: Session, alc: Alcance) -> Sede:
+    if not alc.defecto:
+        raise HTTPException(400, "Elige una sede.")
+    return db.get(Sede, alc.defecto)
 
 
-@router.get("/grupos/{grupo_id}/semanas")
-def semanas_grupo(grupo_id: int, anio: int, db: Session = Depends(get_db), _=Depends(require_config),
-                  alc: Alcance = Depends(alcance)):
-    """Cada semana del año con sus días de trabajo: los del ciclo o los programados a mano."""
-    g = _de_sede(db.get(Grupo, grupo_id), alc, "Grupo")
-    ciclo = _ciclo_grupo(g)
-    prog = {s.lunes: s for s in g.semanas_programadas}
+def _base(sede: Sede) -> list[int]:
+    return [int(x) for x in (sede.dias_semana_base or "0,1,2,3,4").split(",") if x]
+
+
+@router.get("/semanas-programadas")
+def semanas_sede(anio: int, db: Session = Depends(get_db), _=Depends(require_config), alc: Alcance = Depends(alcance)):
+    """Programación de semanas de la sede (la usan todos sus grupos «Por semanas»): cada semana del año con sus días."""
+    sede = _sede_activa(db, alc)
+    base = _base(sede)
+    prog = {s.lunes: s for s in sede.semanas_programadas}
     res = []
     for lunes in _semanas_del_anio(anio):
-        del_ciclo = [i for i in range(7) if ciclo.es_laboral_ciclo(lunes + timedelta(days=i))]
         p = prog.get(lunes)
         res.append({"lunes": lunes.isoformat(), "domingo": (lunes + timedelta(days=6)).isoformat(),
-                    "dias": [int(x) for x in p.dias.split(",") if x] if p else del_ciclo,
-                    "ciclo": del_ciclo, "programada": p is not None})
-    return {"anio": anio, "semanas": res, "dias_base": [int(x) for x in (g.dias_semana or "").split(",") if x]}
+                    "dias": [int(x) for x in p.dias.split(",") if x] if p else base, "ciclo": base,
+                    "programada": p is not None})
+    grupos = [g.nombre for g in db.scalars(select(Grupo).where(Grupo.sede_id == sede.id, Grupo.tipo_ciclo == "semanal",
+                                                              Grupo.activo.is_(True)).order_by(Grupo.nombre))]
+    return {"anio": anio, "sede_nombre": sede.nombre, "dias_base": base, "semanas": res, "grupos": grupos}
 
 
-@router.put("/grupos/{grupo_id}/semanas")
-def programar_semanas(grupo_id: int, data: SemanasIn, db: Session = Depends(get_db), admin: Usuario = Depends(require_config),
-                      alc: Alcance = Depends(alcance)):
-    """Guarda las semanas del año: las que quedan igual que el ciclo no se guardan (siguen al ciclo)."""
-    g = _de_sede(db.get(Grupo, grupo_id), alc, "Grupo")
-    if g.tipo_ciclo == "rotativo":
-        raise HTTPException(400, "Las semanas se programan en grupos con ciclo semanal o de semanas alternas.")
+@router.put("/semanas-programadas")
+def programar_semanas_sede(data: SemanasIn, db: Session = Depends(get_db), admin: Usuario = Depends(require_config),
+                           alc: Alcance = Depends(alcance)):
+    """Guarda los días base y las semanas del año; las semanas iguales a la base no se guardan (usan la base)."""
+    sede = _sede_activa(db, alc)
     validos = set(_semanas_del_anio(data.anio))
     if data.dias_base is not None:
-        base = sorted({d for d in data.dias_base if 0 <= d <= 6})
-        if not base:
+        nueva = sorted({d for d in data.dias_base if 0 <= d <= 6})
+        if not nueva:
             raise HTTPException(422, "Elige al menos un día base de trabajo.")
-        g.dias_semana = ",".join(map(str, base))
-    ciclo = _ciclo_grupo(g)
-    prog = {s.lunes: s for s in g.semanas_programadas}
+        sede.dias_semana_base = ",".join(map(str, nueva))
+    base = _base(sede)
+    prog = {s.lunes: s for s in sede.semanas_programadas}
     cambios = 0
     for s in data.semanas:
         if s.lunes not in validos:
             raise HTTPException(422, f"{s.lunes} no es el lunes de una semana de {data.anio}.")
         dias = sorted({d for d in s.dias if 0 <= d <= 6})
-        del_ciclo = [i for i in range(7) if ciclo.es_laboral_ciclo(s.lunes + timedelta(days=i))]
         actual = prog.get(s.lunes)
-        if dias == del_ciclo:
+        if dias == base:
             if actual:
-                g.semanas_programadas.remove(actual)
+                sede.semanas_programadas.remove(actual)
                 cambios += 1
         elif actual:
             if actual.dias != ",".join(map(str, dias)):
                 actual.dias = ",".join(map(str, dias))
                 cambios += 1
         else:
-            g.semanas_programadas.append(GrupoSemana(lunes=s.lunes, dias=",".join(map(str, dias))))
+            sede.semanas_programadas.append(SemanaSede(lunes=s.lunes, dias=",".join(map(str, dias))))
             cambios += 1
-    auditar(db, "grupo_semanas_programadas", actor_id=admin.id, detalle=f"{g.nombre} · {data.anio} · {cambios} semana(s) cambiadas")
+    auditar(db, "semanas_programadas", actor_id=admin.id, detalle=f"{sede.nombre} · {data.anio} · {cambios} semana(s) cambiadas"
+            + (f" · base {sede.dias_semana_base}" if data.dias_base is not None else ""))
     db.commit()
-    return semanas_grupo(grupo_id, data.anio, db, admin, alc)
+    return semanas_sede(data.anio, db, admin, alc)
 
 
 @router.delete("/grupos/{grupo_id}", status_code=204)

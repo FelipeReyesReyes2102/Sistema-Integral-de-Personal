@@ -18,8 +18,8 @@ function describirCiclo(g) {
   if (g.tipo_ciclo === 'rotativo') {
     return `${g.dias_trabajo}x${g.dias_descanso} (trabaja ${g.dias_trabajo}, descansa ${g.dias_descanso}) desde ${fmtFecha(g.fecha_inicio_ciclo, false)}`
   }
-  const dias = g.dias_semana.split(',').filter(Boolean).map((d) => DIAS_SEMANA[Number(d)])
-  return `Por semanas · base: ${dias.join(', ')}`
+  return 'Por semanas · usa la programación de semanas de la sede'
+
 }
 
 export default function Grupos() {
@@ -30,23 +30,22 @@ export default function Grupos() {
   const [miembros, setMiembros] = useState(null)
   const [jefes, setJefes] = useState(null) // {titulo, ruta, sede_id, actuales, nota} de los jefes que se editan
   const [area, setArea] = useState(null) // {grupo, area} cuyos integrantes se editan
-  const [programar, setProgramar] = useState(null) // grupo cuyas semanas del año se programan
+  const [programar, setProgramar] = useState(false) // programación de semanas de la sede (todos los grupos «Por semanas»)
   const [error, setError] = useState('')
   const cargar = () => api('/grupos').then(setLista)
   useEffect(() => { cargar() }, [])
 
-  // `luegoProgramar`: después de guardar abre la programación de las semanas del año de ese grupo
-  async function guardar(luegoProgramar = false) {
+  async function guardar() {
     setError('')
     const body = {
       ...form, dias_trabajo: Number(form.dias_trabajo), dias_descanso: Number(form.dias_descanso),
       fecha_inicio_ciclo: form.fecha_inicio_ciclo || null,
     }
     try {
-      const g = form.id ? await api(`/grupos/${form.id}`, { method: 'PUT', body }) : await api('/grupos', { method: 'POST', body })
+      if (form.id) await api(`/grupos/${form.id}`, { method: 'PUT', body })
+      else await api('/grupos', { method: 'POST', body })
       setForm(null)
       cargar()
-      if (luegoProgramar) setProgramar(g)
     } catch (e) {
       setError(e.message)
     }
@@ -88,6 +87,8 @@ export default function Grupos() {
       <div className="fila" style={{ marginBottom: 14 }}>
         <div className="muted">Los grupos definen qué días trabaja el personal de planta; con ellos se cuentan los días de vacaciones.</div>
         <div className="espacio" />
+        <button className="btn" onClick={() => setProgramar(true)} title="Una sola programación para todos los grupos «Por semanas» de la sede">
+          <CalendarRange size={16} /> Programar semanas del año</button>
         <button className="btn btn-primary" onClick={() => setForm(VACIO)}><Plus size={16} /> Nuevo grupo</button>
       </div>
       <div className="grupos">
@@ -102,9 +103,6 @@ export default function Grupos() {
             </div>
             <div className="muted" style={{ margin: '8px 0' }}>{g.descripcion}</div>
             <div style={{ fontSize: 13 }}>{describirCiclo(g)}</div>
-            {g.tipo_ciclo !== 'rotativo' && (
-              <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setProgramar(g)}><CalendarRange size={14} /> Programar semanas del año</button>
-            )}
             <div className="grupo-jefes" title="Cualquiera de ellos ve a los integrantes en Mi equipo y aprueba sus solicitudes">
               <UserCheck size={14} /> {g.jefes.length ? g.jefes.map((j) => j.nombre).join(', ') : <span className="muted">Sin jefes asignados</span>}
             </div>
@@ -144,8 +142,6 @@ export default function Grupos() {
         <Modal titulo={form.id ? 'Editar grupo' : 'Nuevo grupo'} onClose={() => setForm(null)}
           pie={<>
             <button className="btn" onClick={() => setForm(null)}>Cancelar</button>
-            {form.tipo_ciclo !== 'rotativo' && <button className="btn" onClick={() => guardar(true)} title="Guarda el grupo y abre las 52 semanas del año para ajustarlas una por una">
-              <CalendarRange size={15} /> Guardar y programar semanas</button>}
             <button className="btn btn-primary" onClick={() => guardar()}>Guardar</button>
           </>}>
           <div className="form-grid">
@@ -168,9 +164,9 @@ export default function Grupos() {
               </>
             ) : (
               <div className="full muted" style={{ fontSize: 12 }}>
-                Los días de trabajo se definen en <b>Programar semanas del año</b>: ahí eliges los días base (por ejemplo lunes a jueves) y
-                cambias las semanas que sean distintas (por ejemplo martes a viernes). Para que cuente en vacaciones y permisos, los
-                integrantes deben tener una jornada con días hábiles «Según el ciclo del grupo» (Configuración → Jornadas).
+                Los días de trabajo los toma de la <b>programación de semanas de la sede</b> (botón «Programar semanas del año» arriba),
+                la misma para todos los grupos «Por semanas». Para que cuente en vacaciones y permisos, los integrantes deben tener una
+                jornada con días hábiles «Según el ciclo del grupo» (Configuración → Jornadas).
               </div>
             )}
             <label className="checkbox"><input type="checkbox" checked={form.activo} onChange={set('activo')} /> Activo</label>
@@ -180,7 +176,7 @@ export default function Grupos() {
       )}
       {miembros && <Miembros grupo={miembros} onClose={() => setMiembros(null)} onSaved={() => { setMiembros(null); cargar() }} />}
       {jefes && <JefesGrupo {...jefes} onClose={() => setJefes(null)} onSaved={() => { setJefes(null); cargar() }} />}
-      {programar && <ProgramarSemanas grupo={programar} onClose={() => { setProgramar(null); cargar() }} />}
+      {programar && <ProgramarSemanas onClose={() => { setProgramar(false); cargar() }} />}
       {area && <IntegrantesArea {...area} onClose={() => setArea(null)} onSaved={() => { setArea(null); cargar() }} />}
     </>
   )
@@ -362,17 +358,18 @@ function IntegrantesArea({ grupo, area, onClose, onSaved }) {
 }
 
 /** Programar cada semana del año: se parte del ciclo del grupo y se cambian los días de las semanas que haga falta. */
-function ProgramarSemanas({ grupo, onClose }) {
+function ProgramarSemanas({ onClose }) {
   const [anio, setAnio] = useState(new Date().getFullYear())
   const [semanas, setSemanas] = useState(null)
   const [base, setBase] = useState([])      // días base: los de las semanas sin cambios
+  const [info, setInfo] = useState(null)    // sede y grupos que usan la programación
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const lunesHoy = toISOlocal(lunesDe(hoyISO()))
   useEffect(() => {
     setSemanas(null); setAviso('')
-    api(`/grupos/${grupo.id}/semanas`, { query: { anio } }).then((r) => { setSemanas(r.semanas); setBase(r.dias_base) }).catch((e) => setError(e.message))
+    api('/semanas-programadas', { query: { anio } }).then((r) => { setSemanas(r.semanas); setBase(r.dias_base); setInfo(r) }).catch((e) => setError(e.message))
   }, [anio])
   const igual = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
   // Cambiar los días base mueve también todas las semanas que no se han cambiado a mano
@@ -386,7 +383,7 @@ function ProgramarSemanas({ grupo, onClose }) {
   async function guardar() {
     setOcupado(true); setError(''); setAviso('')
     try {
-      const r = await api(`/grupos/${grupo.id}/semanas`, { method: 'PUT', body: { anio, dias_base: base, semanas: semanas.map((s) => ({ lunes: s.lunes, dias: s.dias })) } })
+      const r = await api('/semanas-programadas', { method: 'PUT', body: { anio, dias_base: base, semanas: semanas.map((s) => ({ lunes: s.lunes, dias: s.dias })) } })
       setSemanas(r.semanas)
       setBase(r.dias_base)
       setAviso(`Guardado: ${r.semanas.filter((s) => s.programada).length} semana(s) distintas a la base en ${anio}; las demás usan los días base.`)
@@ -394,7 +391,7 @@ function ProgramarSemanas({ grupo, onClose }) {
   }
   const fmt = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })
   return (
-    <Modal titulo={`Programar semanas · ${grupo.nombre}`} onClose={onClose} ancho
+    <Modal titulo={`Programar semanas del año${info ? ` · ${info.sede_nombre}` : ''}`} onClose={onClose} ancho
       pie={<><button className="btn" onClick={onClose}>Cerrar</button><button className="btn btn-primary" onClick={guardar} disabled={ocupado || !semanas}>Guardar {anio}</button></>}>
       <div className="fila" style={{ gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
         <label className="campo" style={{ maxWidth: 120 }}>Año
@@ -405,9 +402,11 @@ function ProgramarSemanas({ grupo, onClose }) {
         <p className="muted" style={{ fontSize: 12, margin: 0, flex: 1 }}>
           Los <b>días base</b> se usan en todas las semanas (también en años que no programes). Toca los días de una semana para
           cambiarla; las cambiadas quedan en naranja. ↺ la regresa a la base y ⤵ copia sus días a la semana siguiente.
+          {info && <> La usan los grupos «Por semanas»: <b>{info.grupos.length ? info.grupos.join(', ') : 'ninguno todavía'}</b>.</>}
         </p>
       </div>
-      {grupo.tipo_ciclo === 'semanal' && (
+      {(
+
         <div className="semanas-fila semanas-base">
           <b style={{ width: 150 }}>Días base</b>
           {DIAS_SEMANA.map((d, k) => (

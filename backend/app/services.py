@@ -84,14 +84,22 @@ def meses_vigencia(usuario: Usuario) -> int:
         settings.meses_vigencia_periodo
 
 
+def ciclo_semanas_sede(sede, respaldo: str | None = None) -> reglas.Ciclo:
+    """Días base de la sede y sus semanas programadas (los usan todos los grupos «Por semanas»)."""
+    base = (sede.dias_semana_base if sede is not None else None) or respaldo
+    prog = {s.lunes: reglas.parse_dias_semana(s.dias) if s.dias else () for s in sede.semanas_programadas} if sede else {}
+    return reglas.Ciclo(tipo="semanal", dias_semana=reglas.parse_dias_semana(base), programadas=prog)
+
+
 def ciclo_de(usuario: Usuario) -> reglas.Ciclo:
     """Según su jornada: lunes a viernes, o el ciclo del grupo asignado (p. ej. 4×4)."""
     g = usuario.grupo
     if jornada_de(usuario).usa_ciclo_grupo and g is not None:
+        if g.tipo_ciclo == "semanal":  # «Por semanas»: la programación general de la sede
+            return ciclo_semanas_sede(g.sede or usuario.sede, g.dias_semana)
         return reglas.Ciclo(
             tipo=g.tipo_ciclo,
             dias_semana=reglas.parse_dias_semana(g.dias_semana),
-            programadas={s.lunes: reglas.parse_dias_semana(s.dias) if s.dias else () for s in g.semanas_programadas},
             dias_trabajo=g.dias_trabajo,
             dias_descanso=g.dias_descanso,
             fecha_inicio=g.fecha_inicio_ciclo,

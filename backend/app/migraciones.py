@@ -170,6 +170,19 @@ def _ajustes_idempotentes(conn: Connection):
             for nombre, horas, bloque, ciclo in JORNADAS_BASE:
                 conn.execute(jornadas.insert().values(sede_id=sede_id, nombre=nombre, horas_dia=horas, bloque_minimo=bloque,
                                                       usa_ciclo_grupo=ciclo, activo=True))
+    # Programación de semanas: antes era por grupo; pasa a la sede (días base y semanas del primer grupo semanal)
+    for (sede_id,) in conn.execute(text("SELECT id FROM sedes WHERE dias_semana_base IS NULL")).all():
+        g = conn.execute(text("SELECT id, dias_semana FROM grupos WHERE sede_id = :s AND tipo_ciclo = 'semanal' "
+                              "ORDER BY id LIMIT 1"), {"s": sede_id}).first()
+        if not g:
+            continue
+        conn.execute(text("UPDATE sedes SET dias_semana_base = :d WHERE id = :s"), {"d": g[1] or "0,1,2,3,4", "s": sede_id})
+        for lunes, dias in conn.execute(text("SELECT lunes, dias FROM grupos_semanas WHERE grupo_id = :g"), {"g": g[0]}).all():
+            existe = conn.execute(text("SELECT 1 FROM semanas_sede WHERE sede_id = :s AND lunes = :l"),
+                                  {"s": sede_id, "l": lunes}).first()
+            if not existe:
+                conn.execute(text("INSERT INTO semanas_sede (sede_id, lunes, dias) VALUES (:s, :l, :d)"),
+                             {"s": sede_id, "l": lunes, "d": dias})
     # Empleados sin jornada: la de su sede según su tipo (planta → jornada con ciclo de grupo)
     conn.execute(text(
         "UPDATE usuarios SET tipo_jornada_id = (SELECT j.id FROM tipos_jornada j WHERE j.sede_id = usuarios.sede_id "
