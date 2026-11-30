@@ -3,6 +3,7 @@ import { ArrowDownLeft, ArrowUpRight, Camera, CheckCircle2, Keyboard, Laptop, Qr
 import { api } from '../api'
 import { esNativo, escanearNativo } from '../nativo'
 import Avatar from './Avatar'
+import Modal from './Modal'
 
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
 
@@ -255,12 +256,16 @@ function Equipos({ onCambio, qr }) {
   return (
     <div className="card">
       <p className="muted" style={{ marginTop: 0 }}>Escanea el <b>código de barras</b> del equipo de cómputo. Para una salida, indica quién lo lleva: SIP-O revisa si tiene un permiso «Salida de equipo» aprobado para hoy.</p>
-      {!info && <Escanear formato="barras" texto="Escanear código del equipo" onCodigo={leido} ocupado={ocupado} />}
+      <Escanear formato="barras" texto="Escanear código del equipo" onCodigo={leido} ocupado={ocupado} />
       {info && (
+        <Modal titulo={`Equipo ${codigo}`} onClose={() => { setInfo(null); setCodigo(''); setError('') }}
+          pie={<>
+            <button className="btn" onClick={() => { setInfo(null); setCodigo(''); setError('') }}>Cancelar</button>
+            <button className="btn btn-primary" onClick={registrar} disabled={ocupado}>Registrar {tipo === 'salida' ? 'salida' : 'entrada'}</button>
+          </>}>
         <div className="equipo-form">
           <div className="fila" style={{ gap: 8 }}>
             <Laptop size={18} /> <b style={{ fontSize: 16 }}>{codigo}</b>
-            <button className="icon-btn plain" title="Escanear otro" onClick={() => { setInfo(null); setCodigo('') }}><X size={14} /></button>
           </div>
           {info.ultimo && (
             <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
@@ -278,12 +283,11 @@ function Equipos({ onCambio, qr }) {
             </button>
           )}
           <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Nota (opcional): marca, modelo, accesorios…" style={{ width: '100%', marginTop: 10 }} maxLength={300} />
-          <button className="btn btn-primary escanear-btn" style={{ marginTop: 12 }} onClick={registrar} disabled={ocupado}>
-            Registrar {tipo === 'salida' ? 'salida' : 'entrada'}
-          </button>
+          {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
         </div>
+        </Modal>
       )}
-      {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
+      {error && !info && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
       {res && <Resultado r={res} />}
     </div>
   )

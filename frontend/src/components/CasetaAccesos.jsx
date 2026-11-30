@@ -3,6 +3,7 @@ import { ArrowDownLeft, ArrowUpRight, Building2, Plus, Search, Undo2, UserPlus, 
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
+import Modal from './Modal'
 import { Escanear, MovimientosHoy, Resultado } from './CasetaEscaneo'
 import { avisarCambioAccesos } from './EnPlantaCaseta'
 
@@ -73,14 +74,12 @@ function Empleados({ tipo, qr, onCambio, onSolicitar }) {
   )
 }
 
-/** Alta de proveedores o visitas: empresa, motivo y nombres de las personas que ingresan. */
-function NuevaVisita({ onCambio }) {
+/** Ventana flotante para registrar el ingreso de un proveedor o una visita: empresa, motivo y nombres. */
+function NuevaVisita({ onListo, onClose }) {
   const { user } = useAuth()
-  const vacio = { tipo: 'proveedor', empresa: '', motivo: '', visita_a: '', personas: [''] }
-  const [f, setF] = useState(vacio)
+  const [f, setF] = useState({ tipo: 'proveedor', empresa: '', motivo: '', visita_a: '', personas: [''] })
   const [empresas, setEmpresas] = useState([])
   const [error, setError] = useState('')
-  const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
   useEffect(() => {
     const t = setTimeout(() => api('/caseta/visitas/empresas', { query: { q: f.empresa } }).then(setEmpresas).catch(() => {}), 250)
@@ -89,126 +88,159 @@ function NuevaVisita({ onCambio }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const setPersona = (i, v) => setF({ ...f, personas: f.personas.map((p, j) => (j === i ? v : p)) })
   const nombres = f.personas.map((p) => p.trim()).filter(Boolean)
+  const listo = nombres.length && f.empresa.trim().length >= 2 && f.motivo.trim().length >= 3
 
   async function guardar(e) {
-    e.preventDefault()
-    setOcupado(true); setError(''); setOk('')
+    e?.preventDefault()
+    if (!listo) return
+    setOcupado(true); setError('')
     try {
       const v = await api('/caseta/visitas', { method: 'POST', body: { ...f, visita_a: f.visita_a || null, personas: nombres } })
-      setOk(`Ingreso registrado: ${v.empresa} · ${v.total} persona${v.total === 1 ? '' : 's'}.`)
-      setF({ ...vacio, tipo: f.tipo })
       vibrar(true)
-      onCambio()
+      onListo(`Ingreso registrado: ${v.empresa} · ${v.total} persona${v.total === 1 ? '' : 's'}.`)
     } catch (err) { setError(err.message); vibrar(false) } finally { setOcupado(false) }
   }
   return (
-    <form className="card" onSubmit={guardar}>
-      <h3 className="fila" style={{ gap: 8, margin: '0 0 8px' }}><Building2 size={18} /> Proveedores y visitas</h3>
-      <div className="segmentado" style={{ marginBottom: 10 }}>
-        {Object.entries(TIPOS).map(([k, t]) => <button type="button" key={k} className={f.tipo === k ? 'activo' : ''} onClick={() => setF({ ...f, tipo: k })}>{t}</button>)}
-      </div>
-      <div className="visita-grid">
-        <label className="campo">Empresa
-          <input value={f.empresa} onChange={set('empresa')} list="empresas-caseta" required minLength={2} maxLength={150} placeholder="Nombre de la empresa" />
-          <datalist id="empresas-caseta">{empresas.map((x) => <option key={x} value={x} />)}</datalist>
-        </label>
-        <label className="campo">Motivo de la visita
-          <input value={f.motivo} onChange={set('motivo')} required minLength={3} maxLength={300} placeholder="Entrega, mantenimiento, junta…" />
-        </label>
-        <label className="campo">A quién visitan (opcional)
-          <input value={f.visita_a} onChange={set('visita_a')} maxLength={150} placeholder="Persona o área" />
-        </label>
-      </div>
-      <span className="campo" style={{ marginTop: 8 }}>Personas que ingresan</span>
-      {f.personas.map((p, i) => (
-        <div key={i} className="fila" style={{ gap: 6, marginTop: 6, flexWrap: 'nowrap' }}>
-          <input style={{ flex: 1 }} value={p} onChange={(e) => setPersona(i, e.target.value)} placeholder={`Nombre completo de la persona ${i + 1}`} maxLength={150}
-            onKeyDown={(e) => { if (e.key === 'Enter' && p.trim()) { e.preventDefault(); setF({ ...f, personas: [...f.personas, ''] }) } }} />
-          {f.personas.length > 1 && <button type="button" className="icon-btn plain" title="Quitar" onClick={() => setF({ ...f, personas: f.personas.filter((_, j) => j !== i) })}><X size={14} /></button>}
+    <Modal titulo="Registrar proveedor o visita" onClose={onClose} ancho
+      pie={<>
+        <button className="btn" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary" onClick={guardar} disabled={ocupado || !listo}>
+          <UserPlus size={16} /> Dar ingreso a {nombres.length || ''} persona{nombres.length === 1 ? '' : 's'}
+        </button>
+      </>}>
+      <form onSubmit={guardar}>
+        <div className="segmentado" style={{ marginBottom: 10 }}>
+          {Object.entries(TIPOS).map(([k, t]) => <button type="button" key={k} className={f.tipo === k ? 'activo' : ''} onClick={() => setF({ ...f, tipo: k })}>{t}</button>)}
         </div>
-      ))}
-      <button type="button" className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setF({ ...f, personas: [...f.personas, ''] })}><Plus size={14} /> Agregar persona</button>
-      <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>Da ingreso: <b>{user?.display_name || '—'}</b></div>
-      <button className="btn btn-primary escanear-btn" style={{ marginTop: 8 }} disabled={ocupado || !nombres.length || !f.empresa.trim() || f.motivo.trim().length < 3}>
-        <UserPlus size={18} /> Dar ingreso a {nombres.length || ''} persona{nombres.length === 1 ? '' : 's'}
-      </button>
-      {ok && <div className="alerta ok" style={{ marginTop: 10 }}>{ok}</div>}
-      {error && <div className="alerta error" style={{ marginTop: 10 }}>{error}</div>}
-    </form>
+        <div className="visita-grid">
+          <label className="campo">Empresa
+            <input value={f.empresa} onChange={set('empresa')} list="empresas-caseta" required minLength={2} maxLength={150} placeholder="Nombre de la empresa" autoFocus />
+            <datalist id="empresas-caseta">{empresas.map((x) => <option key={x} value={x} />)}</datalist>
+          </label>
+          <label className="campo">Motivo de la visita
+            <input value={f.motivo} onChange={set('motivo')} required minLength={3} maxLength={300} placeholder="Entrega, mantenimiento, junta…" />
+          </label>
+          <label className="campo">A quién visitan (opcional)
+            <input value={f.visita_a} onChange={set('visita_a')} maxLength={150} placeholder="Persona o área" />
+          </label>
+        </div>
+        <span className="campo" style={{ marginTop: 10 }}>Personas que ingresan</span>
+        {f.personas.map((p, i) => (
+          <div key={i} className="fila" style={{ gap: 6, marginTop: 6, flexWrap: 'nowrap' }}>
+            <input style={{ flex: 1 }} value={p} onChange={(e) => setPersona(i, e.target.value)} placeholder={`Nombre completo de la persona ${i + 1}`} maxLength={150}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (p.trim()) setF({ ...f, personas: [...f.personas, ''] }) } }} />
+            {f.personas.length > 1 && <button type="button" className="icon-btn plain" title="Quitar" onClick={() => setF({ ...f, personas: f.personas.filter((_, j) => j !== i) })}><X size={14} /></button>}
+          </div>
+        ))}
+        <button type="button" className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setF({ ...f, personas: [...f.personas, ''] })}><Plus size={14} /> Agregar persona</button>
+        <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>Da ingreso: <b>{user?.display_name || '—'}</b></div>
+        {error && <div className="alerta error" style={{ marginTop: 10 }}>{error}</div>}
+      </form>
+    </Modal>
   )
 }
 
-/** Un grupo de proveedor o visita: elegir quiénes salen (o regresan). */
-function GrupoVisita({ v, modo, onCambio }) {
+/** Ventana flotante de un grupo de proveedor o visita: elegir quiénes salen (o regresan). */
+function GrupoVisita({ v, modo, onListo, onClose }) {
   const candidatos = v.personas.filter((p) => (modo === 'salida' ? p.dentro : !p.dentro))
   const [sel, setSel] = useState(() => new Set())
   const [nuevo, setNuevo] = useState('')
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
-  const alternar = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const alternar = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const todos = candidatos.length > 0 && candidatos.every((p) => sel.has(p.id))
 
-  async function enviar(ids, nuevos = []) {
+  async function enviar() {
+    const nuevos = modo === 'entrada' && nuevo.trim() ? [nuevo.trim()] : []
     setOcupado(true); setError('')
     try {
-      await api(`/caseta/visitas/${v.id}/${modo}`, { method: 'POST', body: { persona_ids: ids, nuevos } })
-      setSel(new Set()); setNuevo('')
+      const r = await api(`/caseta/visitas/${v.id}/${modo}`, { method: 'POST', body: { persona_ids: [...sel], nuevos } })
       vibrar(true)
-      onCambio()
+      const n = sel.size + nuevos.length
+      onListo(modo === 'salida'
+        ? `${v.empresa}: salen ${n} persona${n === 1 ? '' : 's'}${r.dentro ? ` · quedan ${r.dentro} dentro` : ' · ya no queda nadie dentro'}.`
+        : `${v.empresa}: ingresan ${n} persona${n === 1 ? '' : 's'}.`)
     } catch (e) { setError(e.message); vibrar(false) } finally { setOcupado(false) }
   }
-  if (!candidatos.length && modo === 'salida') return null
+  const n = sel.size + (modo === 'entrada' && nuevo.trim() ? 1 : 0)
   return (
-    <div className="visita-grupo">
+    <Modal titulo={`${modo === 'salida' ? 'Salida' : 'Regreso'} · ${v.empresa}`} onClose={onClose}
+      pie={<>
+        <button className="btn" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary" onClick={enviar} disabled={ocupado || !n}>
+          {modo === 'salida' ? <ArrowUpRight size={16} /> : <ArrowDownLeft size={16} />} {modo === 'salida' ? 'Registrar salida' : 'Dar ingreso'}{n ? ` (${n})` : ''}
+        </button>
+      </>}>
       <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <b style={{ fontSize: 15 }}>{v.empresa}</b>
         <span className={`pill ${v.tipo === 'proveedor' ? 'solicitado' : 'consulta'}`}>{TIPOS[v.tipo]}</span>
-        <div className="espacio" />
         <span className="muted" style={{ fontSize: 12 }}>{v.dentro} de {v.total} dentro</span>
       </div>
-      <div className="muted" style={{ fontSize: 12, margin: '2px 0 8px' }}>
+      <div className="muted" style={{ fontSize: 12, margin: '4px 0 10px' }}>
         {v.motivo}{v.visita_a ? ` · visita a ${v.visita_a}` : ''} · ingresó {v.fecha === new Date().toLocaleDateString('en-CA') ? '' : `${v.fecha} `}{v.hora}{v.registrado_por ? ` · le dio ingreso ${v.registrado_por}` : ''}
       </div>
+      <b style={{ fontSize: 13 }}>{modo === 'salida' ? '¿Quiénes salen?' : '¿Quiénes regresan?'}</b>
+      {candidatos.length > 1 && (
+        <label className="checkbox visita-persona" style={{ borderBottom: '1px solid var(--border, #d9dee7)' }}>
+          <input type="checkbox" checked={todos} onChange={() => setSel(todos ? new Set() : new Set(candidatos.map((p) => p.id)))} /> <i>Todas ({candidatos.length})</i>
+        </label>
+      )}
       {candidatos.map((p) => (
         <label key={p.id} className="checkbox visita-persona">
           <input type="checkbox" checked={sel.has(p.id)} onChange={() => alternar(p.id)} /> {p.nombre}
           {p.ultimo && <span className="muted" style={{ fontSize: 11 }}> · {p.ultimo.tipo === 'salida' ? 'salió' : 'entró'} {p.ultimo.hora}</span>}
         </label>
       ))}
+      {!candidatos.length && <div className="muted" style={{ padding: 6 }}>{modo === 'salida' ? 'No queda nadie dentro.' : 'No hay personas fuera.'}</div>}
       {modo === 'salida' && v.personas.some((p) => !p.dentro) && (
-        <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>Fuera: {v.personas.filter((p) => !p.dentro).map((p) => p.nombre).join(', ')}</div>
+        <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>Ya fuera: {v.personas.filter((p) => !p.dentro).map((p) => p.nombre).join(', ')}</div>
       )}
       {modo === 'entrada' && (
-        <div className="fila" style={{ gap: 6, marginTop: 6, flexWrap: 'nowrap' }}>
-          <input style={{ flex: 1 }} value={nuevo} onChange={(e) => setNuevo(e.target.value)} placeholder="Sumar a otra persona de esta empresa (opcional)" maxLength={150} />
-        </div>
+        <input style={{ width: '100%', marginTop: 10 }} value={nuevo} onChange={(e) => setNuevo(e.target.value)} placeholder="Sumar a otra persona de esta empresa (opcional)" maxLength={150} />
       )}
-      <div className="fila" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-        {modo === 'salida' ? (
-          <>
-            <button className="btn btn-sm btn-primary" disabled={ocupado || !sel.size} onClick={() => enviar([...sel])}><ArrowUpRight size={14} /> Salen {sel.size || ''} seleccionada{sel.size === 1 ? '' : 's'}</button>
-            <button className="btn btn-sm" disabled={ocupado} onClick={() => window.confirm(`¿Salen las ${candidatos.length} personas de ${v.empresa}?`) && enviar(candidatos.map((p) => p.id))}>Salen todas ({candidatos.length})</button>
-          </>
-        ) : (
-          <button className="btn btn-sm btn-primary" disabled={ocupado || (!sel.size && !nuevo.trim())} onClick={() => enviar([...sel], nuevo.trim() ? [nuevo.trim()] : [])}>
-            <ArrowDownLeft size={14} /> Dar ingreso{sel.size ? ` (${sel.size})` : ''}{nuevo.trim() ? ' + nueva' : ''}
+      {error && <div className="alerta error" style={{ marginTop: 10 }}>{error}</div>}
+    </Modal>
+  )
+}
+
+/** Lista breve de empresas; cada una abre su ventana para registrar la salida o el regreso. */
+function ListaVisitas({ grupos, modo, onElegir }) {
+  return (
+    <div className="caseta-lista" style={{ marginTop: 8 }}>
+      {grupos.map((v) => (
+        <div key={v.id} className="caseta-item compacto">
+          <Building2 size={20} />
+          <span style={{ flex: 1, minWidth: 0 }}><b>{v.empresa}</b>
+            <span className="muted" style={{ fontSize: 12 }}> · {modo === 'salida' ? `${v.dentro} de ${v.total} dentro` : `${v.total - v.dentro} fuera`} · desde {v.hora}</span></span>
+          <button className="btn btn-sm btn-primary" onClick={() => onElegir(v)}>
+            {modo === 'salida' ? <><ArrowUpRight size={14} /> Salida</> : <><ArrowDownLeft size={14} /> Regresan</>}
           </button>
-        )}
-      </div>
-      {error && <div className="alerta error" style={{ marginTop: 8 }}>{error}</div>}
+        </div>
+      ))}
     </div>
   )
 }
 
+/** Proveedores y visitas: botón para registrar un ingreso y empresas para salidas o regresos (en ventanas flotantes). */
 function Visitas({ modo, lista, onCambio }) {
-  const grupos = modo === 'salida'
-    ? lista.filter((v) => v.vigente)
-    : lista.filter((v) => v.personas.some((p) => !p.dentro))
-  if (modo === 'entrada' && !grupos.length) return null
+  const [nueva, setNueva] = useState(false)
+  const [grupo, setGrupo] = useState(null)
+  const [aviso, setAviso] = useState('')
+  const grupos = modo === 'salida' ? lista.filter((v) => v.vigente && v.dentro > 0) : lista.filter((v) => v.personas.some((p) => !p.dentro))
+  useEffect(() => { setAviso('') }, [modo])
+  const listo = (t) => { setNueva(false); setGrupo(null); setAviso(t); onCambio() }
   return (
     <div className="card">
-      <h3 className="fila" style={{ gap: 8, margin: '0 0 8px' }}><Building2 size={18} /> {modo === 'salida' ? 'Proveedores y visitas en planta' : 'Regresan a planta (proveedores y visitas que salieron)'}</h3>
-      {!grupos.length && <div className="muted" style={{ padding: 8 }}>No hay proveedores ni visitas dentro de planta.</div>}
-      {grupos.map((v) => <GrupoVisita key={`${v.id}-${modo}-${v.dentro}-${v.total}`} v={v} modo={modo} onCambio={onCambio} />)}
+      <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <h3 className="fila" style={{ gap: 8, margin: 0 }}><Building2 size={18} /> Proveedores y visitas</h3>
+        <div className="espacio" />
+        {modo === 'entrada' && <button className="btn btn-primary" onClick={() => { setAviso(''); setNueva(true) }}><UserPlus size={16} /> Registrar proveedor o visita</button>}
+      </div>
+      {modo === 'salida' && !grupos.length && <div className="muted" style={{ padding: '10px 0 0' }}>No hay proveedores ni visitas dentro de planta.</div>}
+      {modo === 'entrada' && grupos.length > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>Regresan a planta (salieron en las últimas 24 h):</div>}
+      {grupos.length > 0 && <ListaVisitas grupos={grupos} modo={modo} onElegir={(v) => { setAviso(''); setGrupo(v) }} />}
+      {aviso && <div className="alerta ok" style={{ marginTop: 10 }}>{aviso}</div>}
+      {nueva && <NuevaVisita onListo={listo} onClose={() => setNueva(false)} />}
+      {grupo && <GrupoVisita v={grupo} modo={modo} onListo={listo} onClose={() => setGrupo(null)} />}
     </div>
   )
 }
@@ -232,7 +264,6 @@ export default function CasetaAccesos({ qr, onSolicitar }) {
         <button role="tab" className={modo === 'salida' ? 'activo' : ''} onClick={() => setModo('salida')}><ArrowUpRight size={16} /> Salida</button>
       </div>
       <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} />
-      {modo === 'entrada' ? <NuevaVisita onCambio={cambio} /> : null}
       <Visitas modo={modo} lista={visitas} onCambio={cambio} />
       <MovimientosHoy version={version} clase="persona" />
     </>
