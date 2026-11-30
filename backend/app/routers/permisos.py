@@ -68,7 +68,10 @@ def _por_dias(db: Session, data: PermisoIn, empleado: Usuario, actor: Usuario, e
         raise HTTPException(422, f"{cfg.nombre} puede solicitarse por máximo {maximo} días naturales a la vez.")
     if not es_admin(actor) and data.fecha < hoy_de(empleado):
         raise HTTPException(422, f"No es posible solicitar {cfg.nombre.lower()} en fechas pasadas.")
-    dias = reglas.dias_laborales(data.fecha, fin, ciclo_de(empleado), festivos_de(db, empleado, data.fecha, fin))
+    festivos = festivos_de(db, empleado, data.fecha, fin)
+    if extremos := reglas.extremos_no_laborales(data.fecha, fin, ciclo_de(empleado), festivos):
+        raise HTTPException(422, " ".join(extremos))
+    dias = reglas.dias_laborales(data.fecha, fin, ciclo_de(empleado), festivos)
     if not dias:
         raise HTTPException(422, "El rango no contiene días laborales.")
     choca_vac = db.scalar(select(SolicitudVacaciones.id).where(
@@ -201,7 +204,10 @@ def crear_varios(data: PermisoIn, db: Session = Depends(get_db), user: Usuario =
         raise HTTPException(422, "La fecha final no puede ser anterior a la inicial.")
     if (fin - data.fecha).days > MAX_DIAS_VARIOS - 1:
         raise HTTPException(422, f"Puedes pedir el mismo permiso para máximo {MAX_DIAS_VARIOS} días naturales a la vez.")
-    dias = reglas.dias_laborales(data.fecha, fin, ciclo_de(empleado), festivos_de(db, empleado, data.fecha, fin))
+    festivos = festivos_de(db, empleado, data.fecha, fin)
+    if extremos := reglas.extremos_no_laborales(data.fecha, fin, ciclo_de(empleado), festivos):
+        raise HTTPException(422, " ".join(extremos))
+    dias = reglas.dias_laborales(data.fecha, fin, ciclo_de(empleado), festivos)
     if not dias:
         raise HTTPException(422, "El rango no contiene días laborales.")
     aprobador_id = resolver_aprobador(db, empleado, data.aprobador_id)

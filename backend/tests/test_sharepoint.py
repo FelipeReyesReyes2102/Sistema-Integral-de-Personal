@@ -7,7 +7,7 @@ import pytest
 from app import microsoft, sharepoint
 from app.config import settings
 from app.seed import main as seed
-from tests.test_api import FIRMA, login
+from tests.test_api import FIRMA, login, rango_laboral
 
 seed()
 URL = "https://otek.sharepoint.com/sites/GH/Lists/Vacaciones%20SIP/AllItems.aspx"
@@ -123,8 +123,9 @@ def test_envio_y_actualizacion(graph):
     # Lejos en el futuro, pero dentro de la vigencia del periodo
     d = min(date.today() + timedelta(weeks=40), date.fromisoformat(p["fecha_vencimiento"]) - timedelta(days=14))
     lunes = d - timedelta(days=d.weekday())
-    sol = ana.post("/api/vacaciones", json={"periodo_id": p["id"], "fecha_inicio": str(lunes),
-                                            "fecha_fin": str(lunes + timedelta(days=7)), "firma": FIRMA}).json()
+    ini, fin = rango_laboral(ana, lunes, lunes + timedelta(days=7))
+    sol = ana.post("/api/vacaciones", json={"periodo_id": p["id"], "fecha_inicio": ini,
+                                            "fecha_fin": fin, "firma": FIRMA}).json()
     sharepoint.procesar_pendientes()
     assert graph["items"] == {}
     ana.post(f"/api/vacaciones/{sol['id']}/enviar")
@@ -172,8 +173,9 @@ def _solicitud(adm, ana, semanas):
     adm.put(f"/api/periodos/{p['id']}/ajuste", json={"ajuste_horas": 80, "nota_ajuste": "prueba teams"})
     d = date.today() + timedelta(weeks=semanas)
     lunes = d - timedelta(days=d.weekday())
-    r = ana.post("/api/vacaciones", json={"periodo_id": p["id"], "fecha_inicio": str(lunes),
-                                          "fecha_fin": str(lunes + timedelta(days=7)), "firma": FIRMA, "enviar": True})
+    ini, fin = rango_laboral(ana, lunes, lunes + timedelta(days=7))
+    r = ana.post("/api/vacaciones", json={"periodo_id": p["id"], "fecha_inicio": ini,
+                                          "fecha_fin": fin, "firma": FIRMA, "enviar": True})
     assert r.status_code == 201, r.text
     sharepoint.procesar_pendientes()
     return r.json(), p
@@ -349,7 +351,8 @@ def test_permiso_de_varios_dias_una_tarjeta_en_teams(graph, monkeypatch):
     lunes = lunes_en(19)
     _borrar("ana@empresa.com", lunes, lunes + timedelta(days=6))
     r = ana.post("/api/permisos/varios", json={
-        "tipo": "llegada_tarde", "fecha": str(lunes), "fecha_fin": str(lunes + timedelta(days=4)), "hora_inicio": "08:00",
+        "tipo": "llegada_tarde", "fecha": rango_laboral(ana, lunes, lunes + timedelta(days=4))[0],
+        "fecha_fin": rango_laboral(ana, lunes, lunes + timedelta(days=4))[1], "hora_inicio": "08:00",
         "hora_fin": "09:00", "motivo": "Cita", "tipo_nomina": "reposicion", "enviar": True, "firma": FIRMA})
     assert r.status_code == 201, r.text
     creados = sorted(r.json(), key=lambda p: p["fecha"])

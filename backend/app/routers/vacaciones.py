@@ -81,6 +81,8 @@ def _calcular(db: Session, empleado: Usuario, actor: Usuario, periodo_id: int, i
     )
     if fin >= inicio and hay_traslape(db, empleado.id, inicio, fin, excluir_id):
         res.errores.append("Ya tienes otra solicitud de vacaciones que se cruza con esas fechas.")
+    if fin >= inicio:
+        res.errores[:0] = reglas.extremos_no_laborales(inicio, fin, ciclo_de(empleado), festivos_de(db, empleado, inicio, fin))
     if jornada.usa_ciclo_grupo and empleado.grupo is None:
         res.advertencias.append("No tienes grupo asignado; se calcularon días de lunes a viernes.")
     return periodo, saldo, res
@@ -153,6 +155,7 @@ def _general(db: Session, empleado: Usuario, actor: Usuario, inicio: date, fin: 
             tramos.append([p, d, d])
 
     errores, advertencias, resultado = [], [], []
+    errores += reglas.extremos_no_laborales(inicio, fin, ciclo_de(empleado), festivos_de(db, empleado, inicio, fin))
     if not fechas:
         errores.append("El rango seleccionado no contiene días laborales.")
     elif sin_saldo:

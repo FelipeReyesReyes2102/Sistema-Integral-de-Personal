@@ -1,4 +1,5 @@
 """Home office: rango de días laborales, aprobación del jefe y aparición en los calendarios."""
+from tests.test_api import rango_laboral
 from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
@@ -25,7 +26,8 @@ def lunes_en(semanas):
 def test_home_office_completo():
     ana, admin = entrar("ana@empresa.com"), entrar("admin@empresa.com", "Admin123")
     lunes = lunes_en(6)
-    datos = {"tipo": "home_office", "fecha": str(lunes), "fecha_fin": str(lunes + timedelta(days=6)),
+    ini, fin = rango_laboral(ana, lunes, lunes + timedelta(days=6))
+    datos = {"tipo": "home_office", "fecha": ini, "fecha_fin": fin,
              "motivo": "Trabajo remoto por proyecto", "enviar": True, "firma": FIRMA}
     r = ana.post("/api/permisos", json=datos)
     assert r.status_code == 201, r.text
@@ -34,7 +36,7 @@ def test_home_office_completo():
     festivos = {f["fecha"] for f in ana.get(f"/api/festivos?anio={lunes.year}").json()}
     esperados = sum(1 for i in range(5) if str(lunes + timedelta(days=i)) not in festivos)
     assert ho["dias"] == esperados and ho["horas"] == 0 and ho["estado"] == "solicitado"
-    assert ana.get(f"/api/permisos/{ho['id']}").json()["fecha_fin"] == str(lunes + timedelta(days=6))
+    assert ana.get(f"/api/permisos/{ho['id']}").json()["fecha_fin"] == fin
 
     # No se puede encimar con otro home office
     assert ana.post("/api/permisos", json={**datos, "fecha": str(lunes + timedelta(days=2))}).status_code == 422

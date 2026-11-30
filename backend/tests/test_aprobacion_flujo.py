@@ -9,7 +9,7 @@ from app import aprobacion_flujo as af
 from app import microsoft, sharepoint
 from app.config import settings
 from app.seed import main as seed
-from tests.test_api import FIRMA, login
+from tests.test_api import FIRMA, login, rango_laboral
 from tests.test_sharepoint import super_login
 
 seed()
@@ -61,8 +61,9 @@ def _solicitar(adm, ana, semanas):
     adm.put(f"/api/periodos/{p['id']}/ajuste", json={"ajuste_horas": 80, "nota_ajuste": "prueba flujo"})
     d = date.today() + timedelta(weeks=semanas)
     lunes = d - timedelta(days=d.weekday())
-    r = ana.post("/api/vacaciones", json={"periodo_id": p["id"], "fecha_inicio": str(lunes),
-                                          "fecha_fin": str(lunes + timedelta(days=7)), "firma": FIRMA, "enviar": True})
+    ini, fin = rango_laboral(ana, lunes, lunes + timedelta(days=7))
+    r = ana.post("/api/vacaciones", json={"periodo_id": p["id"], "fecha_inicio": ini,
+                                          "fecha_fin": fin, "firma": FIRMA, "enviar": True})
     assert r.status_code == 201, r.text
     return r.json(), p
 

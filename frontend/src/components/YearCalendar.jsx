@@ -12,6 +12,7 @@ const PRIORIDAD = ['incapacidad', 'vacaciones', 'home_office', 'otro_permiso', '
  * - Clic derecho: abre la ventana del día con sus eventos y cumpleaños (`onDia`).
  * - `foco`: muestra solo una categoría (se elige en la leyenda o en el panel de registros).
  * - Los días anteriores a hoy no se pueden seleccionar: solo se consultan (historial).
+ * - Fines de semana, días de descanso y festivos no se pueden elegir como inicio ni fin (el rango sí los cruza).
  * - `franjas`: [{desde, hasta, color, nombre}] fondo claro de cada periodo vacacional, para ver dónde cambia.
  * - `maxDias`: días laborales disponibles; al elegir el segundo día no se puede pasar de ese límite.
  * - `fechaMax`: último día que se puede seleccionar (vencimiento del periodo: aniversario + 18 meses).
@@ -60,8 +61,10 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
     }
     limites = [caminar(-1), caminar(1)]
   }
-  // Fuera de lo seleccionable: después del vencimiento del periodo o, al elegir el último día, más allá del saldo
-  const fuera = (f) => (seleccionable && !!fechaMax && f > fechaMax) || (!!limites && (f < limites[0] || f > limites[1]))
+  // Fuera de lo seleccionable: fin de semana, descanso o festivo (una solicitud no empieza ni termina ahí), después del
+  // vencimiento del periodo o, al elegir el último día, más allá del saldo
+  const fueraRango = (f) => (seleccionable && !!fechaMax && f > fechaMax) || (!!limites && (f < limites[0] || f > limites[1]))
+  const fuera = (f) => (seleccionable && !esLaboral(f)) || fueraRango(f)
   const resaltado = (f, evs) => !!foco && (evs.length > 0 || (foco === 'festivo' && !!festivos[f]) || (foco === 'cumpleanos' && !!cumples[f]))
   const franjaDe = (f) => franjas.find((x) => f >= x.desde && f <= x.hasta)
   const franjasDelAnio = franjas.filter((x) => x.desde <= `${anio}-12-31` && x.hasta >= `${anio}-01-01`)
@@ -136,9 +139,10 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
     if (esAniversario(f)) clases.push('cd-aniversario')
     if (enRango(f)) clases.push(noLab.has(f) || festivos[f] ? 'cd-rango-excluido' : 'cd-rango')
     if (f === ri || f === rf) clases.push('cd-rango-ext')
-    if (conInfo(f) || (seleccionable && !pasado(f))) clases.push('cd-clic')
+    if (conInfo(f) || (seleccionable && !pasado(f) && !fuera(f))) clases.push('cd-clic')
+    if (seleccionable && !pasado(f) && !esLaboral(f)) clases.push('cd-no-sel')
     if (seleccionable && pasado(f) && !evs.length) clases.push('cd-pasado')
-    if (fuera(f) && !pasado(f)) clases.push('cd-fuera')
+    if (fueraRango(f) && !pasado(f)) clases.push('cd-fuera')
     if (resaltado(f, evs)) clases.push('cd-foco')
     else if (foco) clases.push('cd-atenuado')
     const fr = franjaDe(f)
@@ -224,9 +228,10 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
             {fechas.map((f) => {
               const evs = eventosDe(f)
               const clases = ['zoom-dia']
-              if (seleccionable && !pasado(f)) clases.push('clic')
+              if (seleccionable && !pasado(f) && !fuera(f)) clases.push('clic')
+              if (seleccionable && !pasado(f) && !esLaboral(f)) clases.push('no-sel')
               if (seleccionable && pasado(f)) clases.push('pasado')
-              if (fuera(f) && !pasado(f)) clases.push('fuera')
+              if (fueraRango(f) && !pasado(f)) clases.push('fuera')
               if (resaltado(f, evs)) clases.push('foco')
               else if (foco) clases.push('atenuado')
               if (noLab.has(f)) clases.push('nolab')

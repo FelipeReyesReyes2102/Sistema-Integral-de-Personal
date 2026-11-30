@@ -1,4 +1,5 @@
 """Permiso por horas en varios días: uno por cada día laboral del rango, todo o nada."""
+from tests.test_api import rango_laboral
 from datetime import date, timedelta
 
 from app.database import SessionLocal
@@ -20,7 +21,8 @@ def test_permiso_llegada_tarde_varios_dias():
     _borrar("ana@empresa.com", lunes, domingo)
     festivos = {f["fecha"] for f in ana.get(f"/api/festivos?anio={lunes.year}").json()}
     esperados = [str(lunes + timedelta(days=i)) for i in range(5) if str(lunes + timedelta(days=i)) not in festivos]
-    datos = {"tipo": "llegada_tarde", "fecha": str(lunes), "fecha_fin": str(domingo), "hora_inicio": "08:30",
+    ini, fin = rango_laboral(ana, lunes, domingo)
+    datos = {"tipo": "llegada_tarde", "fecha": ini, "fecha_fin": fin, "hora_inicio": "08:30",
              "hora_fin": "09:30", "motivo": "Terapia por las mañanas", "tipo_nomina": "reposicion",
              "enviar": True, "firma": FIRMA}
     r = ana.post("/api/permisos/varios", json=datos)
@@ -69,7 +71,8 @@ def test_lote_se_aprueba_y_rechaza_una_sola_vez():
     # Un solo rechazo (desde cualquier día) rechaza todo el lote con el mismo motivo
     otro = lunes_en(15)
     _borrar("ana@empresa.com", otro, otro + timedelta(days=6))
-    creados = ana.post("/api/permisos/varios", json={**base, "fecha": str(otro), "fecha_fin": str(otro + timedelta(days=4))}).json()
+    ini, fin = rango_laboral(ana, otro, otro + timedelta(days=4))
+    creados = ana.post("/api/permisos/varios", json={**base, "fecha": ini, "fecha_fin": fin}).json()
     ultimo = max(creados, key=lambda p: p["fecha"])
     assert admin.post(f"/api/permisos/{ultimo['id']}/rechazar", json={"motivo": "Cierre de mes"}).status_code == 200
     for p in creados:

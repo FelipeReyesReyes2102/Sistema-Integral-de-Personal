@@ -84,7 +84,7 @@ def test_aprobacion_jefe_mas_gh():
         d = date.today() + timedelta(days=k)
         r = carlos.post("/api/permisos", json={"tipo": "home_office", "fecha": str(d), "fecha_fin": str(d),
                                                "motivo": "Dos niveles", "firma": FIRMA, "enviar": True})
-        if r.status_code != 422 or not ("días laborales" in r.text or "ya tienes" in r.text.lower()):
+        if r.status_code != 422 or not ("laboral" in r.text or "ya tienes" in r.text.lower()):
             break
     assert r.status_code == 201, r.text
     pid = r.json()["id"]

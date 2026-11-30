@@ -93,7 +93,7 @@ def permiso_de_carlos(tipo="salida_temprana", dias=3):
         else:
             datos.update(hora_inicio="15:00", hora_fin="19:00")
         r = carlos.post("/api/permisos", json=datos)
-        if r.status_code != 422 or not ("días laborales" in r.text or "ya tienes" in r.text.lower()):
+        if r.status_code != 422 or not ("laboral" in r.text or "ya tienes" in r.text.lower()):
             break
     assert r.status_code == 201, r.text
     return r.json()

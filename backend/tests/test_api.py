@@ -20,6 +20,16 @@ def login(email, pwd):
     return c
 
 
+def rango_laboral(cliente, inicio, fin, usuario_id=None):
+    """Primer y último día laboral del rango para el empleado (las solicitudes no empiezan ni terminan en descanso)."""
+    r = cliente.post("/api/vacaciones/dias-laborales", json={"fecha_inicio": str(inicio), "fecha_fin": str(fin),
+                                                               **({"usuario_id": usuario_id} if usuario_id else {})})
+    assert r.status_code == 200, r.text
+    f = r.json()["fechas"]
+    assert f, f"sin días laborales entre {inicio} y {fin}"
+    return f[0], f[-1]
+
+
 def proximo_lunes(semanas=2):
     d = date.today() + timedelta(weeks=semanas)
     return d - timedelta(days=d.weekday())

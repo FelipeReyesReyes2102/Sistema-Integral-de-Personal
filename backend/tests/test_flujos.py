@@ -7,7 +7,7 @@ from app import correo, flujos
 from app.database import SessionLocal
 from app.models import FlujoAprobacion, Permiso, TipoPermisoSede
 from app.seed import main as seed
-from tests.test_api import FIRMA, login
+from tests.test_api import FIRMA, login, rango_laboral
 from tests.test_equipos import _ti
 from tests.test_sharepoint import graph  # noqa: F401 (fixture)
 from tests.test_aprobacion_flujo import entorno  # noqa: F401 (fixture del flujo HTTP)
@@ -48,7 +48,8 @@ def _flujo(e, nombre, pasos):
 
 def _pedir(cliente, e, dia: date, esperado=201):
     # Una semana: con cualquier turno o ciclo (p. ej. planta 4×4) incluye días laborales
-    r = cliente.post("/api/permisos", json={"tipo": e["tipo"]["clave"], "fecha": str(dia), "fecha_fin": str(dia + timedelta(days=6)),
+    ini, fin = rango_laboral(cliente, dia, dia + timedelta(days=6))
+    r = cliente.post("/api/permisos", json={"tipo": e["tipo"]["clave"], "fecha": ini, "fecha_fin": fin,
                                             "motivo": "Trámite", "firma": FIRMA, "enviar": True})
     assert r.status_code == esperado, r.text
     return r.json()
@@ -124,7 +125,8 @@ def test_paso_sin_aprobador_se_omite_o_bloquea(cadena):
     adm, ana = cadena["adm"], login("ana@empresa.com", "Cambiar123")
     # El jefe de Ana (administrador) no tiene jefe: el paso "jefe del jefe" no tiene a quién pedírselo
     _flujo(cadena, "Jefe del jefe estricto", [{"aprobador": "jefe_del_jefe", "si_falta": "bloquear"}])
-    r = ana.post("/api/permisos", json={"tipo": cadena["tipo"]["clave"], "fecha": "2031-05-12", "fecha_fin": "2031-05-18",
+    ini, fin = rango_laboral(ana, date(2031, 5, 12), date(2031, 5, 18))
+    r = ana.post("/api/permisos", json={"tipo": cadena["tipo"]["clave"], "fecha": ini, "fecha_fin": fin,
                                         "motivo": "Trámite", "firma": FIRMA, "enviar": True})
     assert r.status_code == 422 and "Jefe del jefe" in r.json()["detail"]
     _flujo(cadena, "Jefe del jefe o GH", [{"aprobador": "jefe_del_jefe"}, {"aprobador": "gh"}])

@@ -85,6 +85,25 @@ def parse_dias_semana(texto: str | None) -> tuple[int, ...]:
     return tuple(sorted({int(x) for x in texto.split(",") if x.strip().isdigit() and 0 <= int(x) <= 6}))
 
 
+DIAS_CORTOS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+def extremos_no_laborales(inicio: date, fin: date, ciclo: Ciclo, festivos: set[date]) -> list[str]:
+    """Errores si la solicitud empieza o termina en fin de semana, día de descanso o festivo."""
+    errores = []
+    for etiqueta, d in (("El primer día", inicio), ("El último día", fin)):
+        if etiqueta == "El último día" and d == inicio:
+            break
+        if d in festivos:
+            motivo = "es festivo"
+        elif not ciclo.es_laboral(d):
+            motivo = "es fin de semana" if ciclo.tipo == "semanal" and d.weekday() >= 5 else "es día de descanso"
+        else:
+            continue
+        errores.append(f"{etiqueta} ({DIAS_CORTOS[d.weekday()]} {d:%d/%m/%Y}) {motivo}: elige un día laboral.")
+    return errores
+
+
 def dias_laborales(inicio: date, fin: date, ciclo: Ciclo, festivos: set[date]) -> list[date]:
     dias, d = [], inicio
     while d <= fin:
