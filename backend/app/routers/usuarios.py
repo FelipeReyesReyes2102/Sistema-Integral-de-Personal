@@ -378,6 +378,10 @@ def ajustar_periodo(periodo_id: int, data: AjustePeriodo, db: Session = Depends(
         raise HTTPException(404, "Periodo no encontrado")
     p.ajuste_horas = data.ajuste_horas
     p.nota_ajuste = data.nota_ajuste
+    if data.bloque_previo is not None and data.bloque_previo != bool(p.bloque_previo):
+        p.bloque_previo = data.bloque_previo
+        auditar(db, "periodo_largo_previo", usuario_id=p.usuario_id, actor_id=admin.id,
+                detalle=f"periodo {p.numero}: {'ya tomó' if data.bloque_previo else 'sin'} sus días seguidos fuera de SIP-O")
     db.commit()
     return saldo_periodo(db, p)
 

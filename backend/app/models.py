@@ -437,6 +437,8 @@ class PeriodoVacaciones(Base):
     horas_por_dia: Mapped[int] = mapped_column(Integer)     # 8 oficina / 12 planta
     ajuste_horas: Mapped[float] = mapped_column(Float, default=0)
     nota_ajuste: Mapped[str | None] = mapped_column(String(255))
+    # GH marca que en este periodo ya tomó sus días seguidos fuera de SIP-O (p. ej. antes de usarlo): ya no se le exigen
+    bloque_previo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     usuario: Mapped[Usuario] = relationship(back_populates="periodos")
 

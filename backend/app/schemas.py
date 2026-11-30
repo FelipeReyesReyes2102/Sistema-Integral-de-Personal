@@ -333,6 +333,7 @@ class PeriodoOut(ORM):
     horas_por_dia: int
     ajuste_horas: float
     nota_ajuste: str | None
+    bloque_previo: bool = False
     # saldos (horas)
     horas_total: float = 0
     horas_borrador: float = 0
@@ -357,6 +358,7 @@ class PeriodoOut(ORM):
 class AjustePeriodo(BaseModel):
     ajuste_horas: float
     nota_ajuste: str | None = None
+    bloque_previo: bool | None = None   # ya tomó sus días seguidos fuera de SIP-O (None = no cambiar)
 
 
 # ---------- Vacaciones ----------

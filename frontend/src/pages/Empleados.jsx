@@ -622,7 +622,7 @@ function Saldos({ usuario, onClose }) {
 
   async function guardar() {
     try {
-      await api(`/periodos/${edit.id}/ajuste`, { method: 'PUT', body: { ajuste_horas: Number(edit.ajuste_horas), nota_ajuste: edit.nota_ajuste } })
+      await api(`/periodos/${edit.id}/ajuste`, { method: 'PUT', body: { ajuste_horas: Number(edit.ajuste_horas), nota_ajuste: edit.nota_ajuste, bloque_previo: !!edit.bloque_previo } })
       setEdit(null)
       cargar()
     } catch (e) {
@@ -634,7 +634,7 @@ function Saldos({ usuario, onClose }) {
     <Modal ancho titulo={`Saldos de ${usuario.nombre}`} onClose={onClose} pie={<button className="btn" onClick={onClose}>Cerrar</button>}>
       <div className="tabla-wrap">
         <table className="tabla">
-          <thead><tr><th>Periodo</th><th>Año serv.</th><th>Días ley</th><th>Total</th><th>Usado</th><th>Disponible</th><th>Perdidos</th><th>Vence</th><th>Ajuste (h)</th><th /></tr></thead>
+          <thead><tr><th>Periodo</th><th>Año serv.</th><th>Días ley</th><th>Total</th><th>Usado</th><th>Disponible</th><th>Perdidos</th><th>Vence</th><th title="Días seguidos que debe tomar al menos una vez en el periodo">Días seguidos</th><th>Ajuste (h)</th><th /></tr></thead>
           <tbody>
             {periodos.map((p) => (
               <tr key={p.id}>
@@ -646,6 +646,15 @@ function Saldos({ usuario, onClose }) {
                 <td><b>{num(p.dias_disponible)} d</b></td>
                 <td style={{ color: p.dias_perdidos > 0 ? 'var(--danger)' : undefined }}>{p.dias_perdidos > 0 ? `${num(p.dias_perdidos)} d` : '—'}</td>
                 <td style={{ color: p.vigente ? '' : 'var(--danger)' }}>{fmtFecha(p.fecha_vencimiento, false)}</td>
+                <td>
+                  {edit?.id === p.id
+                    ? <label className="checkbox" style={{ fontSize: 12 }} title="Ya tomó sus días seguidos fuera de SIP-O (p. ej. antes de usarlo): no se le exigirán en este periodo">
+                        <input type="checkbox" checked={!!edit.bloque_previo} onChange={(e) => setEdit({ ...edit, bloque_previo: e.target.checked })} /> Ya los tomó
+                      </label>
+                    : p.bloque_cumplido
+                      ? <span className="pill validado" title={p.bloque_previo ? 'Marcado por GH: los tomó fuera de SIP-O' : 'Con una solicitud de vacaciones'}>Cumplido{p.bloque_previo ? ' (previo)' : ''}</span>
+                      : <span className="muted">Pendiente ({p.minimo_dias})</span>}
+                </td>
                 <td>
                   {edit?.id === p.id ? (
                     <div style={{ display: 'grid', gap: 4 }}>
@@ -666,6 +675,7 @@ function Saldos({ usuario, onClose }) {
       </div>
       <p className="muted" style={{ fontSize: 12 }}>
         El ajuste en horas permite sumar o restar saldo (p. ej. días pendientes de un sistema anterior). Usa valores negativos para restar.
+        «Ya los tomó» marca que en ese periodo la persona ya tomó sus días seguidos fuera de SIP-O, para que ya no se le exijan.
       </p>
     </Modal>
   )

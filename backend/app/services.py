@@ -224,7 +224,7 @@ def saldo_periodo(db: Session, p: PeriodoVacaciones, excluir_id: int | None = No
     out.dias_perdidos = round(perdidas / hd, 2)
     out.minimo_dias = jornada_de(p.usuario).bloque_minimo if p.usuario is not None else \
         reglas.MIN_DIAS_SEGUIDOS["planta" if hd == reglas.HORAS_DIA["planta"] else "oficina"]
-    out.bloque_cumplido = tiene_bloque_minimo(db, p.id, out.minimo_dias, excluir_id)
+    out.bloque_cumplido = bool(p.bloque_previo) or tiene_bloque_minimo(db, p.id, out.minimo_dias, excluir_id)
     out.vigente = p.fecha_vencimiento >= hoy
     return out
 

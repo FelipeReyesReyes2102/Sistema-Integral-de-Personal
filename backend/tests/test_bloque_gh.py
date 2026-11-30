@@ -45,3 +45,17 @@ def test_solicitud_de_gh_cuenta_como_bloque():
     assert next(x for x in ana.get("/api/periodos").json() if x["id"] == p["id"])["bloque_cumplido"] is True
     _limpio("ana@empresa.com")
     adm.put(f"/api/periodos/{p['id']}/ajuste", json={"ajuste_horas": 0, "nota_ajuste": ""})
+
+
+def test_periodo_largo_previo_en_el_periodo():
+    adm, ana = login("admin@empresa.com", "Admin123"), login("ana@empresa.com", "Cambiar123")
+    _limpio("ana@empresa.com")
+    p = ana.get("/api/periodos").json()[0]
+    assert p["bloque_cumplido"] is False and p["bloque_previo"] is False
+    assert ana.put(f"/api/periodos/{p['id']}/ajuste", json={"ajuste_horas": 0, "bloque_previo": True}).status_code == 403
+    r = adm.put(f"/api/periodos/{p['id']}/ajuste", json={"ajuste_horas": p["ajuste_horas"], "nota_ajuste": "x", "bloque_previo": True})
+    assert r.status_code == 200 and r.json()["bloque_previo"] and r.json()["bloque_cumplido"]
+    # Sin enviar el campo, se conserva
+    r = adm.put(f"/api/periodos/{p['id']}/ajuste", json={"ajuste_horas": p["ajuste_horas"], "nota_ajuste": "y"})
+    assert r.json()["bloque_previo"] is True
+    adm.put(f"/api/periodos/{p['id']}/ajuste", json={"ajuste_horas": p["ajuste_horas"], "bloque_previo": False})
