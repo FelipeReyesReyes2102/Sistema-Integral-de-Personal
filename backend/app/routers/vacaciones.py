@@ -57,8 +57,15 @@ def _destino(db: Session, user: Usuario, usuario_id: int | None) -> Usuario:
     return u
 
 
+def _bloque(actor: Usuario, pedido: bool) -> bool:
+    """La casilla «cuenta como su periodo de días seguidos» solo la usa GH."""
+    if pedido and not es_admin(actor):
+        raise HTTPException(403, "Solo GH puede marcar una solicitud como el periodo de días seguidos.")
+    return pedido
+
+
 def _calcular(db: Session, empleado: Usuario, actor: Usuario, periodo_id: int, inicio: date, fin: date,
-              excluir_id: int | None = None, horas: float | None = None):
+              excluir_id: int | None = None, horas: float | None = None, bloque: bool = False):
     sincronizar_periodos(db, empleado)
     periodo = db.get(PeriodoVacaciones, periodo_id)
     if not periodo or periodo.usuario_id != empleado.id:
@@ -66,7 +73,7 @@ def _calcular(db: Session, empleado: Usuario, actor: Usuario, periodo_id: int, i
     saldo = saldo_periodo(db, periodo, excluir_id=excluir_id, aplicar_vencimiento=not es_admin(actor))
     jornada = jornada_de(empleado)
     if horas:
-        res = _validar_horas(db, empleado, actor, jornada, periodo, saldo, inicio, fin, horas)
+        res = _validar_horas(db, empleado, actor, jornada, periodo, saldo, inicio, fin, horas, bloque)
         if hay_traslape(db, empleado.id, inicio, inicio, excluir_id):
             res.errores.append("Ya tienes otra solicitud de vacaciones ese día.")
         return periodo, saldo, res
@@ -77,7 +84,7 @@ def _calcular(db: Session, empleado: Usuario, actor: Usuario, periodo_id: int, i
         festivos=festivos_de(db, empleado, inicio, fin),
         horas_disponibles=saldo.horas_disponible,
         periodo_inicio=periodo.fecha_inicio, periodo_vencimiento=periodo.fecha_vencimiento,
-        hoy=hoy_de(empleado), permitir_pasado=es_admin(actor), tiene_bloque=saldo.bloque_cumplido,
+        hoy=hoy_de(empleado), permitir_pasado=es_admin(actor), tiene_bloque=saldo.bloque_cumplido or bloque,
     )
     if fin >= inicio and hay_traslape(db, empleado.id, inicio, fin, excluir_id):
         res.errores.append("Ya tienes otra solicitud de vacaciones que se cruza con esas fechas.")
@@ -88,7 +95,7 @@ def _calcular(db: Session, empleado: Usuario, actor: Usuario, periodo_id: int, i
     return periodo, saldo, res
 
 
-def _validar_horas(db, empleado, actor, jornada, periodo, saldo, inicio, fin, horas):
+def _validar_horas(db, empleado, actor, jornada, periodo, saldo, inicio, fin, horas, bloque=False):
     if not jornada.por_horas:
         return reglas.ResultadoValidacion(0, 0, [f"La jornada {jornada.nombre} no permite vacaciones por horas."], [], [])
     if fin != inicio:
@@ -98,11 +105,12 @@ def _validar_horas(db, empleado, actor, jornada, periodo, saldo, inicio, fin, ho
         bloque_minimo=jornada.bloque_minimo, ciclo=ciclo_de(empleado), festivos=festivos_de(db, empleado, inicio, inicio),
         horas_disponibles=saldo.horas_disponible, periodo_inicio=periodo.fecha_inicio,
         periodo_vencimiento=periodo.fecha_vencimiento, hoy=hoy_de(empleado), permitir_pasado=es_admin(actor),
-        tiene_bloque=saldo.bloque_cumplido,
+        tiene_bloque=saldo.bloque_cumplido or bloque,
         dias_anticipacion=empleado.sede.dias_anticipacion if empleado.sede else 0)
 
 
-def _general_horas(db: Session, empleado: Usuario, actor: Usuario, fecha: date, horas: float, excluir_id: int | None):
+def _general_horas(db: Session, empleado: Usuario, actor: Usuario, fecha: date, horas: float, excluir_id: int | None,
+                   bloque: bool = False):
     """Por horas en modo general: del periodo vigente más antiguo que tenga saldo suficiente."""
     sincronizar_periodos(db, empleado)
     periodos = db.scalars(select(PeriodoVacaciones).where(
@@ -115,11 +123,12 @@ def _general_horas(db: Session, empleado: Usuario, actor: Usuario, fecha: date, 
         candidato = periodos[-1] if periodos else None
     if candidato is None:
         return [], reglas.ResultadoValidacion(0, horas, ["No tienes un periodo de vacaciones vigente en esa fecha."], [], []), 0.0
-    p, _, res = _calcular(db, empleado, actor, candidato.id, fecha, fecha, excluir_id, horas)
+    p, _, res = _calcular(db, empleado, actor, candidato.id, fecha, fecha, excluir_id, horas, bloque)
     return [(p, fecha, fecha, res)], res, total
 
 
-def _general(db: Session, empleado: Usuario, actor: Usuario, inicio: date, fin: date, excluir_id: int | None = None):
+def _general(db: Session, empleado: Usuario, actor: Usuario, inicio: date, fin: date, excluir_id: int | None = None,
+             bloque: bool = False):
     """Modo general: reparte los días laborales del rango entre los periodos vigentes, primero el más antiguo
     (para no perder días al cumplir 18 meses). Devuelve los tramos [(periodo, desde, hasta, resultado)], el
     resultado global y el saldo total."""
@@ -164,7 +173,7 @@ def _general(db: Session, empleado: Usuario, actor: Usuario, inicio: date, fin: 
     else:
         varios = len(tramos) > 1
         for p, desde, hasta in tramos:
-            _, _, res = _calcular(db, empleado, actor, p.id, desde, hasta, excluir_id)
+            _, _, res = _calcular(db, empleado, actor, p.id, desde, hasta, excluir_id, bloque=bloque)
             pref = f"{p.nombre}: " if varios else ""
             errores += [pref + e for e in res.errores]
             advertencias += [pref + a for a in res.advertencias]
@@ -191,6 +200,7 @@ def _crear_solicitudes(db: Session, empleado: Usuario, data: VacacionesIn, tramo
         s.periodo_id, s.fecha_inicio, s.fecha_fin = p.id, desde, hasta
         s.dias_habiles, s.horas, s.comentario, s.aprobador_id = res.dias_habiles, res.horas, comentario, aprobador_id
         s.por_horas = bool(data.horas)
+        s.cuenta_como_bloque = data.cuenta_como_bloque
         if data.firma:
             s.firma = data.firma
         s.estado = SOLICITADO if data.enviar else BORRADOR
@@ -232,15 +242,16 @@ def dias_laborales(data: DiasLaboralesIn, db: Session = Depends(get_db), user: U
 def calcular(data: CalculoIn, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     """Vista previa: días laborales, horas y reglas incumplidas, sin guardar."""
     empleado = _destino(db, user, data.usuario_id)
+    bloque = _bloque(user, data.cuenta_como_bloque)
     jornada = jornada_de(empleado)
     extra = dict(permite_horas=jornada.por_horas, horas_dia=jornada.horas_dia, minimo_horas=jornada.minimo_horas)
     if data.periodo_id is None:
         if data.horas:
-            tramos, res, horas_total = _general_horas(db, empleado, user, data.fecha_inicio, data.horas, data.excluir_id)
+            tramos, res, horas_total = _general_horas(db, empleado, user, data.fecha_inicio, data.horas, data.excluir_id, bloque)
             if data.fecha_fin != data.fecha_inicio:
                 res.errores.append("Las vacaciones por horas son de un solo día.")
         else:
-            tramos, res, horas_total = _general(db, empleado, user, data.fecha_inicio, data.fecha_fin, data.excluir_id)
+            tramos, res, horas_total = _general(db, empleado, user, data.fecha_inicio, data.fecha_fin, data.excluir_id, bloque)
         return CalculoOut(**extra,
             dias_habiles=res.dias_habiles, horas=res.horas, errores=res.errores, advertencias=res.advertencias,
             fechas=res.fechas, horas_disponible=horas_total, dias_disponible=round(horas_total / jornada.horas_dia, 2),
@@ -249,7 +260,7 @@ def calcular(data: CalculoIn, db: Session = Depends(get_db), user: Usuario = Dep
                      for p, a, b, r in tramos],
         )
     _, saldo, res = _calcular(db, empleado, user, data.periodo_id, data.fecha_inicio, data.fecha_fin, data.excluir_id,
-                              data.horas)
+                              data.horas, bloque)
     return CalculoOut(**extra,
         dias_habiles=res.dias_habiles, horas=res.horas, errores=res.errores, advertencias=res.advertencias,
         fechas=res.fechas, horas_disponible=saldo.horas_disponible, dias_disponible=saldo.dias_disponible,
@@ -287,26 +298,28 @@ def listar(estado: str | None = None, usuario_id: int | None = None, todos: bool
 @router.post("", response_model=VacacionesOut, status_code=201)
 def crear(data: VacacionesIn, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     empleado = _destino(db, user, data.usuario_id)
+    bloque = _bloque(user, data.cuenta_como_bloque)
     aprobador_id = resolver_aprobador(db, empleado, data.aprobador_id)
     if data.enviar and not data.firma:
         raise HTTPException(422, FALTA_FIRMA)
     if data.periodo_id is None:
         if data.horas:
-            tramos, res, _ = _general_horas(db, empleado, user, data.fecha_inicio, data.horas, None)
+            tramos, res, _ = _general_horas(db, empleado, user, data.fecha_inicio, data.horas, None, bloque)
         else:
-            tramos, res, _ = _general(db, empleado, user, data.fecha_inicio, data.fecha_fin)
+            tramos, res, _ = _general(db, empleado, user, data.fecha_inicio, data.fecha_fin, bloque=bloque)
         if not res.ok:
             raise HTTPException(422, " ".join(res.errores))
         creadas = _crear_solicitudes(db, empleado, data, tramos, aprobador_id)
         db.commit()
         return _out(creadas[0])
-    periodo, _, res = _calcular(db, empleado, user, data.periodo_id, data.fecha_inicio, data.fecha_fin, None, data.horas)
+    periodo, _, res = _calcular(db, empleado, user, data.periodo_id, data.fecha_inicio, data.fecha_fin, None, data.horas,
+                                bloque)
     if not res.ok:
         raise HTTPException(422, " ".join(res.errores))
     s = SolicitudVacaciones(
         usuario_id=empleado.id, periodo_id=periodo.id, fecha_inicio=data.fecha_inicio, fecha_fin=data.fecha_fin,
         dias_habiles=res.dias_habiles, horas=res.horas, comentario=data.comentario, aprobador_id=aprobador_id,
-        por_horas=bool(data.horas),
+        por_horas=bool(data.horas), cuenta_como_bloque=bloque,
         firma=data.firma,
         estado=SOLICITADO if data.enviar else BORRADOR,
     )
@@ -336,13 +349,16 @@ def editar(sid: int, data: VacacionesIn, db: Session = Depends(get_db), user: Us
     if s.estado != BORRADOR:
         raise HTTPException(400, "Solo se pueden editar solicitudes en borrador")
     aprobador_id = resolver_aprobador(db, s.usuario, data.aprobador_id)
+    # Solo GH cambia la casilla; si la edita el empleado, se conserva la que puso GH
+    bloque = _bloque(user, data.cuenta_como_bloque) if es_admin(user) else s.cuenta_como_bloque
+    data.cuenta_como_bloque = bloque
     if data.enviar and not (data.firma or s.firma):
         raise HTTPException(422, FALTA_FIRMA)
     if data.periodo_id is None:
         if data.horas:
-            tramos, res, _ = _general_horas(db, s.usuario, user, data.fecha_inicio, data.horas, s.id)
+            tramos, res, _ = _general_horas(db, s.usuario, user, data.fecha_inicio, data.horas, s.id, bloque)
         else:
-            tramos, res, _ = _general(db, s.usuario, user, data.fecha_inicio, data.fecha_fin, excluir_id=s.id)
+            tramos, res, _ = _general(db, s.usuario, user, data.fecha_inicio, data.fecha_fin, excluir_id=s.id, bloque=bloque)
         if not res.ok:
             raise HTTPException(422, " ".join(res.errores))
         if not data.firma and s.firma:
@@ -350,11 +366,12 @@ def editar(sid: int, data: VacacionesIn, db: Session = Depends(get_db), user: Us
         _crear_solicitudes(db, s.usuario, data, tramos, aprobador_id, existente=s)
         db.commit()
         return _out(s)
-    _, _, res = _calcular(db, s.usuario, user, data.periodo_id, data.fecha_inicio, data.fecha_fin, s.id, data.horas)
+    _, _, res = _calcular(db, s.usuario, user, data.periodo_id, data.fecha_inicio, data.fecha_fin, s.id, data.horas, bloque)
     if not res.ok:
         raise HTTPException(422, " ".join(res.errores))
     s.periodo_id, s.fecha_inicio, s.fecha_fin = data.periodo_id, data.fecha_inicio, data.fecha_fin
     s.por_horas = bool(data.horas)
+    s.cuenta_como_bloque = bloque
     s.dias_habiles, s.horas, s.comentario = res.dias_habiles, res.horas, data.comentario
     s.aprobador_id = aprobador_id
     if data.firma:
@@ -377,7 +394,7 @@ def enviar(sid: int, db: Session = Depends(get_db), user: Usuario = Depends(get_
         raise HTTPException(422, "Abre la solicitud y fírmala para poder enviarla.")
     s.aprobador_id = resolver_aprobador(db, s.usuario, s.aprobador_id)
     _, _, res = _calcular(db, s.usuario, user, s.periodo_id, s.fecha_inicio, s.fecha_fin, s.id,
-                          s.horas if s.por_horas else None)
+                          s.horas if s.por_horas else None, s.cuenta_como_bloque)
     if not res.ok:
         raise HTTPException(422, " ".join(res.errores))
     s.estado = SOLICITADO

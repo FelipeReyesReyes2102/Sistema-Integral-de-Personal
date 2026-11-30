@@ -370,6 +370,7 @@ class VacacionesIn(BaseModel):
     firma: Firma | None = None       # obligatoria al enviar
     usuario_id: int | None = None  # solo admin: crear a nombre de otro empleado
     horas: float | None = Field(None, gt=0, le=24)  # vacaciones por horas (un solo día)
+    cuenta_como_bloque: bool = False  # solo GH: cuenta como el periodo de días seguidos del empleado
 
 
 class CalculoIn(BaseModel):
@@ -379,6 +380,7 @@ class CalculoIn(BaseModel):
     usuario_id: int | None = None
     excluir_id: int | None = None
     horas: float | None = Field(None, gt=0, le=24)
+    cuenta_como_bloque: bool = False
 
 
 class DiasLaboralesIn(BaseModel):
@@ -447,6 +449,7 @@ class VacacionesOut(ORM):
     creado: datetime | None
     por_horas: bool = False
     planeada: bool = False
+    cuenta_como_bloque: bool = False
     aprobado_jefe_nombre: str | None = None
     fecha_aprobado_jefe: datetime | None = None
     falta_gh: bool = False

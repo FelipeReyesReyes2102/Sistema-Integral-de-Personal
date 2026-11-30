@@ -443,6 +443,9 @@ class SolicitudVacaciones(Base):
     horas: Mapped[float] = mapped_column(Float)
     por_horas: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # parte de una jornada
     planeada: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())   # la programó GH
+    # GH la marca como el periodo de días seguidos del empleado (p. ej. los tomó antes de usar SIP-O): ya no se le
+    # exige el bloque mínimo en ese periodo
+    cuenta_como_bloque: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     estado: Mapped[str] = mapped_column(String(20), default=BORRADOR, index=True)
     comentario: Mapped[str | None] = mapped_column(Text)
     motivo_rechazo: Mapped[str | None] = mapped_column(Text)

@@ -26,6 +26,8 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
   const [porHoras, setPorHoras] = useState(!!solicitud?.por_horas)
   const [horas, setHoras] = useState(solicitud?.por_horas ? solicitud.horas : 4)
   const [calc, setCalc] = useState(null)
+  // Solo GH: la solicitud cuenta como el periodo de días seguidos (p. ej. los tomó antes de usar SIP-O)
+  const [bloque, setBloque] = useState(!!solicitud?.cuenta_como_bloque)
   const [dias, setDias] = useState(null) // días laborales del rango (no depende del periodo)
   const [error, setError] = useState('')
   const [guardando, setGuardando] = useState(false)
@@ -33,6 +35,7 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
   const unDia = !!form.fecha_inicio && form.fecha_inicio === form.fecha_fin
   const requiereJefe = !esAdmin(empleado)
   const { user } = useAuth()
+  const soyGH = esAdmin(user)
 
   // Días a disfrutar: se calculan en cuanto hay fechas, excluyendo fines de semana/descansos y festivos
   useEffect(() => {
@@ -60,17 +63,18 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
         body: {
           periodo_id: general ? null : Number(form.periodo_id), fecha_inicio: form.fecha_inicio, fecha_fin: form.fecha_fin,
           usuario_id: usuarioId, excluir_id: solicitud?.id, horas: unDia && porHoras ? Number(horas) || null : null,
+          cuenta_como_bloque: soyGH && bloque,
         },
       }).then((c) => { setCalc(c); setError('') }).catch((e) => setError(e.message))
     }, 250)
     return () => clearTimeout(t)
-  }, [form.periodo_id, form.fecha_inicio, form.fecha_fin, porHoras, horas])
+  }, [form.periodo_id, form.fecha_inicio, form.fecha_fin, porHoras, horas, bloque])
 
   async function guardar(enviar) {
     setError('')
     setGuardando(true)
     const body = { ...form, periodo_id: form.periodo_id ? Number(form.periodo_id) : null, enviar, usuario_id: usuarioId, firma,
-      horas: unDia && porHoras ? Number(horas) : null }
+      horas: unDia && porHoras ? Number(horas) : null, cuenta_como_bloque: soyGH && bloque }
     try {
       if (solicitud) await api(`/vacaciones/${solicitud.id}`, { method: 'PUT', body })
       else await api('/vacaciones', { method: 'POST', body })
@@ -182,8 +186,14 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
         <input value={form.comentario} onChange={set('comentario')} />
       </Campo>
 
+      {soyGH && (
+        <label className="checkbox full" title="Para quien ya tomó sus días seguidos antes de usar SIP-O: ya no se le exigirán en este periodo">
+          <input type="checkbox" checked={bloque} onChange={(e) => setBloque(e.target.checked)} />
+          Cuenta como su periodo de días seguidos{periodo ? ` (${periodo.minimo_dias} días)` : ''} — p. ej. los tomó antes de usar SIP-O
+        </label>
+      )}
       <div className="full fo-mensajes">
-        {periodo && !periodo.bloque_cumplido && (
+        {periodo && !periodo.bloque_cumplido && !bloque && (
           <div className="fo-ayuda">Al menos una vez en el periodo debes tomar {periodo.minimo_dias} días seguidos.</div>
         )}
         {calc?.errores.map((e) => <div key={e} className="alerta error">{e}</div>)}

@@ -181,7 +181,7 @@ def tiene_bloque_minimo(db: Session, periodo_id: int, minimo: int, excluir_id: i
     """¿El periodo ya tiene una solicitud activa de al menos `minimo` días laborales seguidos?"""
     q = select(SolicitudVacaciones.id).where(
         SolicitudVacaciones.periodo_id == periodo_id, SolicitudVacaciones.estado.in_(ESTADOS_ACTIVOS),
-        SolicitudVacaciones.dias_habiles >= minimo,
+        (SolicitudVacaciones.dias_habiles >= minimo) | SolicitudVacaciones.cuenta_como_bloque.is_(True),
     )
     if excluir_id:
         q = q.where(SolicitudVacaciones.id != excluir_id)
