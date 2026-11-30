@@ -65,7 +65,7 @@ function MicrosoftIcon() {
 }
 
 export default function Login() {
-  const { login, loginMicrosoft } = useAuth()
+  const { login, loginMicrosoft, recargar } = useAuth()
   const navigate = useNavigate()
   const [idioma, setIdioma] = useState(leerIdioma)
   const [config, setConfig] = useState({ app_nombre: 'SIP-O', app_descripcion: 'Sistema Integral de Personal O-Tek', microsoft: false, password_login: true })
@@ -82,6 +82,25 @@ export default function Login() {
   useEffect(() => { api('/auth/config').then(setConfig).catch(() => {}) }, [])
   // App de Caseta: el personal de caseta aparece al inicio para elegirse con un toque
   useEffect(() => { if (MODO_CASETA) api('/auth/usuarios-caseta').then(setCasetas).catch(() => {}) }, [])
+  // Dispositivo de caseta autorizado por GH: se entra tocando el nombre, sin contraseña
+  const [disp, setDisp] = useState(null)        // { dispositivo, personal } o null mientras carga
+  const [conPassword, setConPassword] = useState(false)
+  const [codigo, setCodigo] = useState('')
+  useEffect(() => { if (MODO_CASETA) api('/caseta-acceso/estado').then(setDisp).catch(() => setDisp({ dispositivo: null, personal: [] })) }, [])
+  async function entrarComo(u) {
+    setError(''); setEnviando(true)
+    try {
+      await api('/caseta-acceso/entrar', { method: 'POST', body: { usuario_id: u.id } })
+      await recargar()
+      navigate('/', { replace: true })
+    } catch (err) { setError(err.message) } finally { setEnviando(false) }
+  }
+  async function activarDispositivo(e) {
+    e.preventDefault()
+    setError(''); setEnviando(true)
+    try { setDisp(await api('/caseta-acceso/activar', { method: 'POST', body: { codigo } })); setCodigo('') } catch (err) { setError(err.message) } finally { setEnviando(false) }
+  }
+  const autorizado = MODO_CASETA && disp?.dispositivo
   const elegir = (u) => { setEmail(u.usuario); setPassword(''); setError(''); setTimeout(() => passRef.current?.focus(), 0) }
 
   function cambiarIdioma(i) {
@@ -127,8 +146,39 @@ export default function Login() {
         <h1>{MODO_CASETA ? `${config.app_nombre} Caseta` : config.app_nombre}</h1>
         <p className="login-sub">{MODO_CASETA ? 'Acceso para el personal de caseta' : config.app_descripcion}</p>
 
+        {/* App de Caseta en un dispositivo autorizado: elegir el nombre y listo */}
+        {autorizado && !conPassword && (
+          <div className="login-form">
+            <div className="login-casetas login-turno">
+              <span>¿Quién está en turno? · {disp.dispositivo.sede_nombre}</span>
+              {disp.personal.length ? (
+                <div>
+                  {disp.personal.map((u) => (
+                    <button key={u.id} type="button" disabled={enviando} onClick={() => entrarComo(u)}>
+                      <b>{u.nombre.split(' ').filter(Boolean).map((x) => x[0]).slice(0, 2).join('')}</b>{u.nombre}
+                    </button>
+                  ))}
+                </div>
+              ) : <p>GH aún no registra al personal de caseta de esta sede (Configuración → Correo y caseta).</p>}
+            </div>
+            {config.password_login && <button type="button" className="login-enlace" onClick={() => setConPassword(true)}>Entrar con usuario y contraseña</button>}
+          </div>
+        )}
+        {/* Dispositivo sin autorizar: código de activación que da GH */}
+        {MODO_CASETA && disp && !disp.dispositivo && (
+          <form onSubmit={activarDispositivo} className="login-form">
+            <label>Código de activación del dispositivo
+              <input value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="ABCD-2345" autoCapitalize="characters"
+                autoComplete="off" required style={{ letterSpacing: 2, textAlign: 'center' }} />
+            </label>
+            <button className="login-btn" disabled={enviando || codigo.replace(/[^A-Za-z0-9]/g, '').length < 8}>Activar este dispositivo</button>
+            <span className="login-sub" style={{ fontSize: 12 }}>GH genera el código en Configuración → Correo y caseta. Una vez activado, el personal solo toca su nombre para entrar.</span>
+          </form>
+        )}
+        {MODO_CASETA && disp && !disp.dispositivo && config.password_login && <div className="login-o"><span>{t.o}</span></div>}
+
         {/* Por defecto: usuario y contraseña; Microsoft como opción debajo */}
-        {config.password_login && (
+        {config.password_login && (!autorizado || conPassword) && (
           <form onSubmit={entrar} className="login-form">
             {MODO_CASETA && casetas.length > 0 && (
               <div className="login-casetas">
@@ -164,6 +214,7 @@ export default function Login() {
             <MicrosoftIcon /> {enviando && !email ? t.redirigiendo : t.microsoft}
           </button>
         )}
+        {autorizado && conPassword && <button type="button" className="login-enlace" onClick={() => setConPassword(false)}>← Volver a la lista del personal</button>}
         <p className="login-nota">{t.soloRegistrados}</p>
       </div>
 

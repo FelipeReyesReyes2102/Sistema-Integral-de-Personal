@@ -3,6 +3,7 @@ import { CalendarDays, Clock3, GitBranch, ListChecks, Mail, Plus, Scale, ShieldC
 import { api } from '../api'
 import { num } from '../utils'
 import ConfigCorreo from '../components/ConfigCorreo'
+import ConfigCaseta from '../components/ConfigCaseta'
 import ConfigFlujos from '../components/ConfigFlujos'
 import ConfigPolitica from '../components/ConfigPolitica'
 import ConfigTiposPermiso from '../components/ConfigTiposPermiso'
@@ -112,7 +113,7 @@ export default function Configuracion() {
     {['politica', 'jornadas', 'reglas'].includes(seccion) && <ConfigPolitica seccion={seccion} />}
     {seccion === 'permisos' && <ConfigTiposPermiso />}
     {seccion === 'flujos' && <ConfigFlujos />}
-    {seccion === 'correo' && <ConfigCorreo />}
+    {seccion === 'correo' && <><ConfigCorreo /><ConfigCaseta /></>}
     </div>
     </>
   )

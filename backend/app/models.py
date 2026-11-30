@@ -511,13 +511,36 @@ class Permiso(Base):
                                                         back_populates="permiso")
 
 
+class DispositivoCaseta(Base):
+    """Teléfono o tablet de caseta autorizado por GH: en él el personal de caseta de la sede entra tocando su nombre.
+
+    GH lo da de alta y obtiene un código de un solo uso (15 min); al capturarlo en el dispositivo, este recibe una
+    cookie de larga duración. Solo se guardan los hashes del código y del token."""
+    __tablename__ = "dispositivos_caseta"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sede_id: Mapped[int] = mapped_column(ForeignKey("sedes.id", ondelete="CASCADE"), index=True)
+    nombre: Mapped[str] = mapped_column(String(80))
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    codigo_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    codigo_expira: Mapped[datetime | None] = mapped_column(DateTime)
+    creado: Mapped[datetime] = mapped_column(DateTime)
+    creado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    activado: Mapped[datetime | None] = mapped_column(DateTime)
+    ultimo_uso: Mapped[datetime | None] = mapped_column(DateTime)
+
+    sede: Mapped["Sede"] = relationship()
+
+
 class Sesion(Base):
     """Sesión del navegador. La cookie guarda un token aleatorio; aquí solo su hash SHA-256."""
     __tablename__ = "sesiones"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(token)
     usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
-    metodo: Mapped[str] = mapped_column(String(20))  # password | microsoft
+    metodo: Mapped[str] = mapped_column(String(20))  # password | microsoft | dispositivo
+    # Sesión abierta tocando el nombre en un dispositivo de caseta autorizado (se cierra si se revoca el dispositivo)
+    dispositivo_id: Mapped[int | None] = mapped_column(ForeignKey("dispositivos_caseta.id", ondelete="CASCADE"), index=True)
     csrf: Mapped[str] = mapped_column(String(64))
     creado: Mapped[datetime] = mapped_column(DateTime)
     expira: Mapped[datetime] = mapped_column(DateTime, index=True)

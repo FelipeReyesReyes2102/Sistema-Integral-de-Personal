@@ -170,7 +170,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> Usuario
             and request.url.path not in RUTAS_CAMBIO_OBLIGATORIO):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Debes cambiar tu contraseña temporal antes de continuar.")
     if (request.method not in METODOS_SEGUROS and request.url.path not in RUTAS_CONFIRMAR_DATOS
-            and debe_confirmar_datos(user)):
+            and sesion.metodo != "dispositivo" and debe_confirmar_datos(user)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Confirma o actualiza tus datos personales antes de continuar.")
     t = ahora()
     if (t - sesion.ultimo_uso).total_seconds() > 300:  # no escribir en cada petición
