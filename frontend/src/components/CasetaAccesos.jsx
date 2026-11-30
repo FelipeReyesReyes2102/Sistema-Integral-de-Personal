@@ -1,75 +1,121 @@
 import { useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, Plus, Search, Undo2, UserPlus, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
 import Modal from './Modal'
-import { Escanear, MovimientosHoy, Resultado } from './CasetaEscaneo'
+import { Escanear, MovimientosHoy } from './CasetaEscaneo'
 import { avisarCambioAccesos } from './EnPlantaCaseta'
 
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
 const TIPOS = { proveedor: 'Proveedor', visita: 'Visita' }
 
-/** Empleado: escaneo de su QR o búsqueda por nombre. */
-function Empleados({ tipo, qr, onCambio, onSolicitar }) {
-  const [q, setQ] = useState('')
-  const [lista, setLista] = useState([])
+/** Ventana para reconocer a la persona (foto grande) y confirmar su ingreso o salida; luego muestra el resultado. */
+function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar }) {
   const [res, setRes] = useState(null)
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
-  useEffect(() => { setRes(null); setError('') }, [tipo])
+  const verbo = tipo === 'entrada' ? 'Dar ingreso' : 'Registrar salida'
+
+  async function registrar() {
+    setOcupado(true); setError('')
+    try {
+      const r = await api('/caseta/accesos/empleado', { method: 'POST', body: { tipo, usuario_id: persona.id } })
+      setRes(r)
+      vibrar(r.con_permiso)
+      onCambio()
+    } catch (e) { setError(e.message); vibrar(false) } finally { setOcupado(false) }
+  }
+  async function deshacer() {
+    try { await api(`/caseta/movimientos/${res.id}`, { method: 'DELETE' }); onCambio(); onCerrar() } catch (e) { setError(e.message) }
+  }
+  const ok = res?.con_permiso
+  const titulo = res
+    ? (ok ? (tipo === 'entrada' ? 'INGRESO REGISTRADO' : 'SALIDA REGISTRADA') : `${tipo === 'entrada' ? 'INGRESO' : 'SALIDA'} SIN PERMISO`)
+    : `${verbo}`
+  return (
+    <Modal titulo={res ? 'Resultado' : (tipo === 'entrada' ? 'Confirmar ingreso' : 'Confirmar salida')} onClose={onCerrar}
+      pie={res ? (
+        <>
+          {!res.repetido && <button className="btn" onClick={deshacer}><Undo2 size={15} /> Deshacer</button>}
+          {!ok && tipo === 'entrada' && <button className="btn" onClick={() => { onCerrar(); onSolicitar(persona) }}><Send size={15} /> Solicitar ingreso por retardo</button>}
+          <button className="btn btn-primary" onClick={onCerrar}>Listo</button>
+        </>
+      ) : (
+        <>
+          <button className="btn" onClick={onCerrar}>Cancelar</button>
+          <button className="btn btn-primary" onClick={registrar} disabled={ocupado}>
+            {tipo === 'entrada' ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />} {ocupado ? 'Registrando…' : verbo}
+          </button>
+        </>
+      )}>
+      <div className={`confirmar-persona ${res ? (ok ? 'ok' : 'no') : ''}`}>
+        {res && <div className="escaneo-titulo">{ok ? <CheckCircle2 size={24} /> : <XCircle size={24} />} {titulo}</div>}
+        <Avatar usuario={{ id: persona.id, nombre: persona.nombre, tiene_foto: persona.tiene_foto }} tam={200} />
+        <div className="confirmar-nombre">{persona.nombre}</div>
+        {persona.entrada_hoy
+          ? <div className="muted">Horario de hoy: {persona.entrada_hoy}–{persona.salida_hoy}</div>
+          : <div className="muted">Sin turno asignado</div>}
+        {!res && <p className="muted" style={{ fontSize: 13, margin: '10px 0 0' }}>Compara la foto con la persona antes de {tipo === 'entrada' ? 'darle ingreso' : 'registrar su salida'}.</p>}
+        {res && (
+          <>
+            {res.permiso && <div style={{ fontSize: 14, marginTop: 6 }}><b>{res.permiso.tipo_nombre}</b> · {res.permiso.hora_inicio}–{res.permiso.hora_fin}</div>}
+            <p style={{ margin: '10px 0 0' }}>{res.mensaje || res.detalle}</p>
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Registrado a las {res.hora}{res.repetido ? ' (ya se había registrado hace un momento)' : ''}</div>
+          </>
+        )}
+        {error && <div className="alerta error" style={{ marginTop: 10, textAlign: 'left' }}><XCircle size={16} /> {error}</div>}
+      </div>
+    </Modal>
+  )
+}
+
+/** Empleado: escaneo de su QR o búsqueda por nombre; la confirmación es en una ventana con su foto. */
+function Empleados({ tipo, qr, onCambio, onSolicitar }) {
+  const [q, setQ] = useState('')
+  const [lista, setLista] = useState([])
+  const [persona, setPersona] = useState(null)
+  const [error, setError] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  useEffect(() => { setPersona(null); setError('') }, [tipo])
   useEffect(() => {
     if (!q.trim()) { setLista([]); return undefined }
     const t = setTimeout(() => api('/caseta/empleados', { query: { q, limite: 8 } }).then(setLista).catch(() => setLista([])), 250)
     return () => clearTimeout(t)
   }, [q])
 
-  async function registrar(cuerpo) {
+  // El QR solo identifica a la persona; el registro se confirma en la ventana
+  async function porQr(codigo) {
     setOcupado(true); setError('')
     try {
-      const r = await api('/caseta/accesos/empleado', { method: 'POST', body: { tipo, ...cuerpo } })
-      setRes(r); setQ(''); setLista([])
-      vibrar(r.con_permiso)
-      onCambio()
-    } catch (e) { setRes(null); setError(e.message); vibrar(false) } finally { setOcupado(false) }
+      const p = await api('/caseta/persona-qr', { query: { codigo } })
+      const l = await api('/caseta/empleados', { query: { usuario_id: p.usuario_id } })
+      setPersona(l.find((x) => x.id === p.usuario_id) || { id: p.usuario_id, nombre: p.nombre, tiene_foto: p.tiene_foto })
+    } catch (e) { setError(e.message); vibrar(false) } finally { setOcupado(false) }
   }
-  async function deshacer() {
-    try { await api(`/caseta/movimientos/${res.id}`, { method: 'DELETE' }); setRes(null); onCambio() } catch (e) { setError(e.message) }
-  }
-  async function solicitar() {
-    try {
-      const l = await api('/caseta/empleados', { query: { usuario_id: res.persona.usuario_id } })
-      const p = l.find((x) => x.id === res.persona.usuario_id)
-      if (p) onSolicitar(p)
-    } catch (e) { setError(e.message) }
-  }
-  const verbo = tipo === 'entrada' ? 'Dar ingreso' : 'Registrar salida'
+  const elegir = (e) => { setPersona(e); setQ(''); setLista([]); setError('') }
   return (
     <div className="card">
       <h3 className="fila" style={{ gap: 8, margin: '0 0 6px' }}>{tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />} Empleados</h3>
-      {qr && <Escanear formato="qr" texto={`Escanear QR · ${tipo === 'entrada' ? 'ingreso' : 'salida'}`} onCodigo={(codigo) => registrar({ codigo })} ocupado={ocupado} />}
+      {qr && <Escanear formato="qr" texto={`Escanear QR · ${tipo === 'entrada' ? 'ingreso' : 'salida'}`} onCodigo={porQr} ocupado={ocupado} />}
       <div className="bp-input" style={{ marginTop: qr ? 12 : 0 }}><Search size={16} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o apellido" />
       </div>
       {lista.length > 0 && (
         <div className="caseta-lista" style={{ marginTop: 6 }}>
           {lista.map((e) => (
-            <div key={e.id} className="caseta-item compacto">
-              <Avatar usuario={{ id: e.id, nombre: e.nombre, tiene_foto: e.tiene_foto }} tam={32} />
+            <button key={e.id} className="caseta-item compacto" style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }} onClick={() => elegir(e)}>
+              <Avatar usuario={{ id: e.id, nombre: e.nombre, tiene_foto: e.tiene_foto }} tam={36} />
               <span style={{ flex: 1, minWidth: 0 }}><b>{e.nombre}</b>
                 {e.entrada_hoy && <span className="muted" style={{ fontSize: 12 }}> · hoy {e.entrada_hoy}–{e.salida_hoy}</span>}</span>
-              <button className="btn btn-sm btn-primary" disabled={ocupado} onClick={() => registrar({ usuario_id: e.id })}>{verbo}</button>
-            </div>
+              {tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
+            </button>
           ))}
         </div>
       )}
       {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
-      {res && (
-        <>
-          <Resultado r={res} onSolicitar={solicitar} />
-          {!res.repetido && <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={deshacer}><Undo2 size={14} /> Deshacer (me equivoqué)</button>}
-        </>
-      )}
+      {persona && <ConfirmarEmpleado key={`${persona.id}-${tipo}`} persona={persona} tipo={tipo} onCerrar={() => setPersona(null)}
+        onCambio={onCambio} onSolicitar={onSolicitar} />}
     </div>
   )
 }
