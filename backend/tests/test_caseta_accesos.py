@@ -1,0 +1,117 @@
+"""Pestaña Accesos de Caseta: ingreso/salida de empleados, proveedores y visitas, y personas en planta."""
+from datetime import datetime, timedelta
+
+from app.database import SessionLocal
+from app.models import MovimientoCaseta, Usuario, VisitaCaseta
+from app.routers.caseta_accesos import decidir_acceso
+from app.seed import main as seed
+from tests.test_caseta import _caseta
+from tests.test_caseta_registro import _qr, _qr_de, _usuario
+
+seed()
+
+
+def _sin_turno(uid):
+    with SessionLocal() as db:
+        u = db.get(Usuario, uid)
+        u.turno_id = None
+        db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == uid).delete()
+        db.commit()
+
+
+def test_ingreso_y_salida_de_empleado_y_conteo():
+    cas = _caseta()
+    uid = _usuario("ana@empresa.com")
+    _sin_turno(uid)
+    antes = cas.get("/api/caseta/accesos/resumen").json()
+
+    r = cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["tipo"] == "entrada" and d["con_permiso"] and d["mensaje"] == "Ingreso registrado."
+    assert d["registrado_por"] == "Guardia Caseta"
+    res = cas.get("/api/caseta/accesos/resumen").json()
+    assert res["empleados"] == antes["empleados"] + 1
+    yo = next(e for e in res["empleados_dentro"] if e["usuario_id"] == uid)
+    assert "numero_empleado" not in yo  # caseta no ve la nómina
+
+    # Doble toque: no se duplica
+    assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid}).json()["repetido"]
+
+    # Salida por QR
+    _qr(True)
+    try:
+        r = cas.post("/api/caseta/accesos/empleado", json={"tipo": "salida", "codigo": _qr_de(uid)})
+    finally:
+        _qr(False)
+    assert r.status_code == 201 and r.json()["tipo"] == "salida" and r.json()["con_permiso"]
+    assert cas.get("/api/caseta/accesos/resumen").json()["empleados"] == antes["empleados"]
+    assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "salida"}).status_code == 422
+
+
+def test_horario_marca_salida_temprana_y_llegada_tarde():
+    from app.models import Turno
+    with SessionLocal() as db:
+        u = db.query(Usuario).filter(Usuario.email == "ana@empresa.com").one()
+        t = db.query(Turno).filter(Turno.sede_id == u.sede_id).first()
+        u.turno_id = t.id
+        db.commit()
+        db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == u.id).delete()
+        db.commit()
+        from app import horarios
+        dia = datetime.now().date()
+        h = horarios.horario_de(t, dia)
+        if not (h and h["salida"] > h["entrada"]):
+            return  # turno nocturno: no se revisa
+        en_medio = datetime.combine(dia, h["entrada"]) + (datetime.combine(dia, h["salida"]) - datetime.combine(dia, h["entrada"])) / 2
+        _, ok, texto = decidir_acceso(db, u, en_medio, "salida")
+        assert not ok and "antes de su hora de salida" in texto
+        _, ok, texto = decidir_acceso(db, u, en_medio, "entrada")
+        assert not ok and "después de su hora de entrada" in texto
+        _, ok, _ = decidir_acceso(db, u, datetime.combine(dia, h["entrada"]) - timedelta(minutes=10), "entrada")
+        assert ok
+        _, ok, texto = decidir_acceso(db, u, datetime.combine(dia, h["salida"]) + timedelta(minutes=1), "salida")
+        assert ok and "fin de jornada" in texto
+        u.turno_id = None
+        db.commit()
+
+
+def test_proveedor_con_salidas_parciales():
+    cas = _caseta()
+    base = cas.get("/api/caseta/accesos/resumen").json()["visitantes"]
+    r = cas.post("/api/caseta/visitas", json={
+        "tipo": "proveedor", "empresa": " Mantenimiento  Industrial SA ", "motivo": "Revisión de compresores",
+        "visita_a": "Mantenimiento", "personas": ["Luis Gómez", "Ana Pérez", "  ", "Carlos Ruiz", "Eva Díaz", "Iván Mora"]})
+    assert r.status_code == 201, r.text
+    v = r.json()
+    assert v["empresa"] == "Mantenimiento Industrial SA" and v["total"] == 5 and v["dentro"] == 5 and v["vigente"]
+    assert v["registrado_por"] == "Guardia Caseta" and v["personas"][0]["nombre"] == "Luis Gómez"
+    assert cas.get("/api/caseta/accesos/resumen").json()["visitantes"] == base + 5
+
+    # Salen 2 por un rato
+    ids = [p["id"] for p in v["personas"]]
+    v = cas.post(f"/api/caseta/visitas/{v['id']}/salida", json={"persona_ids": ids[:2]}).json()
+    assert v["dentro"] == 3 and v["vigente"]
+    assert cas.get("/api/caseta/accesos/resumen").json()["visitantes"] == base + 3
+    # Regresa 1 y se suma alguien nuevo
+    v = cas.post(f"/api/caseta/visitas/{v['id']}/entrada", json={"persona_ids": [ids[0]], "nuevos": ["Raúl León"]}).json()
+    assert v["dentro"] == 5 and v["total"] == 6
+    # Salen todos los que están dentro: el grupo deja de estar vigente pero se lista 24 h para regresos
+    dentro = [p["id"] for p in v["personas"] if p["dentro"]]
+    v = cas.post(f"/api/caseta/visitas/{v['id']}/salida", json={"persona_ids": dentro}).json()
+    assert v["dentro"] == 0 and not v["vigente"]
+    assert any(x["id"] == v["id"] and not x["vigente"] for x in cas.get("/api/caseta/visitas").json())
+    assert cas.post(f"/api/caseta/visitas/{v['id']}/salida", json={"persona_ids": dentro}).status_code == 422
+    assert "Mantenimiento Industrial SA" in cas.get("/api/caseta/visitas/empresas", params={"q": "manten"}).json()
+    with SessionLocal() as db:
+        assert db.get(VisitaCaseta, v["id"]).cerrada is not None
+
+
+def test_visita_valida_datos_y_solo_caseta():
+    cas = _caseta()
+    assert cas.post("/api/caseta/visitas", json={"tipo": "visita", "empresa": "X", "motivo": "abc", "personas": ["A B"]}).status_code == 422
+    assert cas.post("/api/caseta/visitas", json={"tipo": "visita", "empresa": "Cliente", "motivo": "Junta", "personas": [" "]}).status_code == 422
+    from tests.test_api import login
+    ana = login("ana@empresa.com", "Cambiar123")
+    assert ana.get("/api/caseta/visitas").status_code == 403
+    assert ana.get("/api/caseta/accesos/resumen").status_code == 403

@@ -962,3 +962,51 @@ class MovimientoCaseta(Base):
     usuario: Mapped[Usuario | None] = relationship(foreign_keys=[usuario_id])
     permiso: Mapped["Permiso | None"] = relationship(foreign_keys=[permiso_id])
     registrado_por: Mapped[Usuario | None] = relationship(foreign_keys=[registrado_por_id])
+
+
+class VisitaCaseta(Base):
+    """Proveedores o visitas que entran a planta por caseta: un grupo por empresa con las personas que ingresan.
+
+    El grupo sigue vigente mientras quede alguien dentro; las personas pueden salir y regresar por separado."""
+    __tablename__ = "visitas_caseta"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sede_id: Mapped[int | None] = mapped_column(ForeignKey("sedes.id", ondelete="SET NULL"), index=True)
+    tipo: Mapped[str] = mapped_column(String(12))              # proveedor | visita
+    empresa: Mapped[str] = mapped_column(String(150), index=True)
+    motivo: Mapped[str] = mapped_column(String(300))
+    visita_a: Mapped[str | None] = mapped_column(String(150))   # a quién visitan (opcional)
+    registrado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    creado: Mapped[datetime] = mapped_column(DateTime)          # hora del servidor (UTC naive, como ahora())
+    cerrada: Mapped[datetime | None] = mapped_column(DateTime, index=True)  # cuando salió la última persona
+
+    registrado_por: Mapped[Usuario | None] = relationship(foreign_keys=[registrado_por_id])
+    personas: Mapped[list["VisitaPersona"]] = relationship(back_populates="visita", cascade="all, delete-orphan",
+                                                           order_by="VisitaPersona.id")
+
+
+class VisitaPersona(Base):
+    __tablename__ = "visitas_personas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    visita_id: Mapped[int] = mapped_column(ForeignKey("visitas_caseta.id", ondelete="CASCADE"), index=True)
+    nombre: Mapped[str] = mapped_column(String(150))
+    dentro: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    visita: Mapped[VisitaCaseta] = relationship(back_populates="personas")
+
+
+class MovimientoVisita(Base):
+    """Cada entrada o salida de una persona de un proveedor o visita, con la persona de caseta que la registró."""
+    __tablename__ = "movimientos_visita"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    visita_id: Mapped[int] = mapped_column(ForeignKey("visitas_caseta.id", ondelete="CASCADE"), index=True)
+    persona_id: Mapped[int] = mapped_column(ForeignKey("visitas_personas.id", ondelete="CASCADE"), index=True)
+    tipo: Mapped[str] = mapped_column(String(10))              # entrada | salida
+    fecha: Mapped[date] = mapped_column(Date, index=True)      # día local de la sede
+    hora: Mapped[time] = mapped_column(Time)
+    registrado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    creado: Mapped[datetime] = mapped_column(DateTime)
+
+    registrado_por: Mapped[Usuario | None] = relationship(foreign_keys=[registrado_por_id])

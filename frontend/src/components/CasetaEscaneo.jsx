@@ -48,7 +48,7 @@ function LectorWeb({ formato, onLeido, onCerrar }) {
 const camaraWeb = () => typeof window !== 'undefined' && 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia
 
 /** Botón para escanear + captura manual del código como respaldo. */
-function Escanear({ formato, texto, onCodigo, ocupado }) {
+export function Escanear({ formato, texto, onCodigo, ocupado }) {
   const [web, setWeb] = useState(false)
   const [manual, setManual] = useState(false)
   const [codigo, setCodigo] = useState('')
@@ -87,7 +87,7 @@ function Escanear({ formato, texto, onCodigo, ocupado }) {
   )
 }
 
-function Resultado({ r, onCambiar, onSolicitar }) {
+export function Resultado({ r, onCambiar, onSolicitar }) {
   const ok = r.con_permiso
   const titulo = r.clase === 'equipo'
     ? `${r.tipo === 'salida' ? 'SALIDA' : 'ENTRADA'} DE EQUIPO ${ok ? 'REGISTRADA' : 'SIN PERMISO'}`
@@ -289,7 +289,7 @@ function Equipos({ onCambio, qr }) {
   )
 }
 
-function MovimientosHoy({ version, clase }) {
+export function MovimientosHoy({ version, clase }) {
   const [lista, setLista] = useState([])
   const cargar = () => api('/caseta/movimientos', { query: { clase } }).then(setLista).catch(() => {})
   useEffect(() => { cargar() }, [version])
