@@ -79,12 +79,18 @@ function NuevaVisita({ onListo, onClose }) {
   const { user } = useAuth()
   const [f, setF] = useState({ tipo: 'proveedor', empresa: '', motivo: '', visita_a: '', personas: [''] })
   const [empresas, setEmpresas] = useState([])
+  const [visitados, setVisitados] = useState([])
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
   useEffect(() => {
     const t = setTimeout(() => api('/caseta/visitas/empresas', { query: { q: f.empresa } }).then(setEmpresas).catch(() => {}), 250)
     return () => clearTimeout(t)
   }, [f.empresa])
+  // A quién visitan: empleados de la sede por nombre y lo escrito en visitas anteriores
+  useEffect(() => {
+    const t = setTimeout(() => api('/caseta/visitas/visitados', { query: { q: f.visita_a } }).then(setVisitados).catch(() => {}), 250)
+    return () => clearTimeout(t)
+  }, [f.visita_a])
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const setPersona = (i, v) => setF({ ...f, personas: f.personas.map((p, j) => (j === i ? v : p)) })
   const nombres = f.personas.map((p) => p.trim()).filter(Boolean)
@@ -114,14 +120,15 @@ function NuevaVisita({ onListo, onClose }) {
         </div>
         <div className="visita-grid">
           <label className="campo">Empresa
-            <input value={f.empresa} onChange={set('empresa')} list="empresas-caseta" required minLength={2} maxLength={150} placeholder="Nombre de la empresa" autoFocus />
+            <input value={f.empresa} onChange={set('empresa')} list="empresas-caseta" autoComplete="off" required minLength={2} maxLength={150} placeholder="Nombre de la empresa" autoFocus />
             <datalist id="empresas-caseta">{empresas.map((x) => <option key={x} value={x} />)}</datalist>
           </label>
           <label className="campo">Motivo de la visita
             <input value={f.motivo} onChange={set('motivo')} required minLength={3} maxLength={300} placeholder="Entrega, mantenimiento, junta…" />
           </label>
           <label className="campo">A quién visitan (opcional)
-            <input value={f.visita_a} onChange={set('visita_a')} maxLength={150} placeholder="Persona o área" />
+            <input value={f.visita_a} onChange={set('visita_a')} maxLength={150} placeholder="Escribe el nombre o el área" list="visitados-caseta" autoComplete="off" />
+            <datalist id="visitados-caseta">{visitados.map((x) => <option key={x} value={x} />)}</datalist>
           </label>
         </div>
         <span className="campo" style={{ marginTop: 10 }}>Personas que ingresan</span>

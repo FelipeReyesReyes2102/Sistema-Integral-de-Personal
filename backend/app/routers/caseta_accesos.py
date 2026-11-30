@@ -209,6 +209,29 @@ def empresas(q: str = "", db: Session = Depends(get_db), user: Usuario = Depends
     return [f[0] for f in filas]
 
 
+@router.get("/visitas/visitados")
+def visitados(q: str = "", db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """Sugerencias para «A quién visitan»: empleados de la sede (por nombre) y lo que se escribió en visitas anteriores.
+
+    Al personal de caseta solo le llega el nombre corto (primer nombre y primer apellido)."""
+    from ..busqueda import buscar_usuarios
+    from ..models import ROL_CASETA
+    from ..vista_caseta import nombre_corto
+    texto = q.strip()
+    sugerencias: list[str] = []
+    if len(texto) >= 2:
+        for u in buscar_usuarios(db, _sedes_de(db, user), texto, limite=10, solo_nombre=True):
+            if u.rol != ROL_CASETA:
+                sugerencias.append(nombre_corto(u.nombre) if user.rol == ROL_CASETA else u.nombre)
+    s = select(VisitaCaseta.visita_a, func.max(VisitaCaseta.id)).where(
+        VisitaCaseta.sede_id.in_(_sedes_de(db, user)), VisitaCaseta.visita_a.is_not(None))
+    if texto:
+        s = s.where(func.lower(VisitaCaseta.visita_a).contains(texto.lower()))
+    for (v, _) in db.execute(s.group_by(VisitaCaseta.visita_a).order_by(func.max(VisitaCaseta.id).desc()).limit(10)):
+        sugerencias.append(v)
+    return list(dict.fromkeys(sugerencias))[:15]
+
+
 @router.post("/visitas", status_code=201)
 def nueva_visita(data: VisitaIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
     if not data.personas:

@@ -151,3 +151,12 @@ def test_ingreso_sin_permiso_no_cuenta_hasta_autorizar():
         db.delete(db.get(Permiso, pid))
         db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == uid).delete()
         db.commit()
+
+
+def test_sugerencias_de_a_quien_visitan():
+    cas = _caseta()
+    cas.post("/api/caseta/visitas", json={"tipo": "visita", "empresa": "Cliente XYZ", "motivo": "Junta comercial",
+                                          "visita_a": "Área de Calidad", "personas": ["Mario Soto"]})
+    r = cas.get("/api/caseta/visitas/visitados", params={"q": "ana"})
+    assert r.status_code == 200 and "Ana López" in r.json()
+    assert "Área de Calidad" in cas.get("/api/caseta/visitas/visitados", params={"q": "calid"}).json()
