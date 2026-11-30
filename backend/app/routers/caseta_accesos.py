@@ -6,6 +6,8 @@
 - Proveedores y visitas: un grupo por empresa con el motivo, a quién visitan y los nombres de las personas. Cada
   persona puede salir y regresar por separado; el grupo sigue vigente mientras quede alguien dentro.
 - Personas en planta: empleados cuyo último movimiento de las últimas 24 h es un ingreso, más las visitas dentro.
+  Un ingreso sin permiso (llegada tarde) no cuenta hasta que se autoriza su ingreso por retardo; mientras, aparece
+  como pendiente.
 - Cada registro guarda a la persona de caseta que lo hizo (la que tocó su nombre al iniciar su turno).
 """
 from datetime import date, datetime, time, timedelta
@@ -17,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from .. import horarios
 from ..database import get_db
-from ..models import TIPO_RETARDO, MovimientoCaseta, MovimientoVisita, Usuario, VisitaCaseta, VisitaPersona
+from ..models import RECHAZADO, SOLICITADO, TIPO_RETARDO, VALIDADO, MovimientoCaseta, Permiso, MovimientoVisita, Usuario, VisitaCaseta, VisitaPersona
 from ..security import ahora, auditar
 from ..sedes import ahora_en
 from .caseta import _persona, _sedes, require_caseta
@@ -97,11 +99,12 @@ def decidir_acceso(db: Session, u: Usuario, ahora_local: datetime, tipo: str):
         p = entradas[0]
         if ahora_local > dt(p.hora_fin) + tol("tol_llegada_despues"):
             return p, False, (f"Su llegada tarde estaba autorizada hasta las {_hhmm(p.hora_fin)}; llegó después. "
-                              "Solicita su ingreso por retardo.")
+                              "Solicita su ingreso por retardo; no se cuenta en planta hasta que se autorice.")
         return p, True, f"Llegada tarde autorizada (entrada a las {_hhmm(p.hora_fin)})."
     if diurno and dt(h["entrada"]) + tol("tol_llegada_despues") < ahora_local < dt(h["salida"]):
         return None, False, (f"Llegó después de su hora de entrada ({_hhmm(h['entrada'])}) y no tiene permiso de "
-                             "llegada tarde. Solicita su ingreso por retardo.")
+                             "llegada tarde. Solicita su ingreso por retardo; no se cuenta en planta hasta que se "
+                             "autorice.")
     return None, True, "Ingreso registrado."
 
 
@@ -265,9 +268,25 @@ def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caset
     for m in movs:
         if m.usuario_id:
             ultimo[m.usuario_id] = m
-    dentro = [m for m in ultimo.values() if m.tipo == "entrada" and m.usuario and m.usuario.activo
-              and ahora_local - datetime.combine(m.fecha, m.hora) <= VENTANA]
+    entradas = [m for m in ultimo.values() if m.tipo == "entrada" and m.usuario and m.usuario.activo
+                and ahora_local - datetime.combine(m.fecha, m.hora) <= VENTANA]
+    # Un ingreso sin permiso (llegó tarde) no cuenta en planta hasta que se autoriza su ingreso por retardo
+    sin_permiso = [m for m in entradas if not m.con_permiso]
+    estados = {}
+    if sin_permiso:
+        for p in db.scalars(select(Permiso).where(
+                Permiso.usuario_id.in_([m.usuario_id for m in sin_permiso]), Permiso.tipo == TIPO_RETARDO,
+                Permiso.fecha >= ahora_local.date() - timedelta(days=1)).order_by(Permiso.id)):
+            estados[(p.usuario_id, p.fecha)] = p.estado
+    dentro, pendientes = [], []
+    for m in entradas:
+        estado = VALIDADO if m.con_permiso else estados.get((m.usuario_id, m.fecha))
+        if estado == VALIDADO:
+            dentro.append(m)
+        elif estado != RECHAZADO:
+            pendientes.append((m, "esperando" if estado == SOLICITADO else "sin_solicitud"))
     dentro.sort(key=lambda m: m.usuario.nombre)
+    pendientes.sort(key=lambda x: x[0].usuario.nombre)
     vigentes = list(db.scalars(select(VisitaCaseta).where(VisitaCaseta.sede_id.in_(sedes), VisitaCaseta.cerrada.is_(None))))
     visitantes = sum(1 for v in vigentes for p in v.personas if p.dentro)
     return {
@@ -275,4 +294,6 @@ def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caset
         "empresas": len(vigentes),
         "empleados_dentro": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "desde_fecha": m.fecha.isoformat()}
                              for m in dentro],
+        # Llegaron tarde sin permiso: no cuentan hasta que se autorice su ingreso (esperando = ya se solicitó)
+        "pendientes": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "estado": estado} for m, estado in pendientes],
     }

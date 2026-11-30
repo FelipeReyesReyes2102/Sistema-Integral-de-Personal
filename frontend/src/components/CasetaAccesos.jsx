@@ -20,6 +20,7 @@ function EnPlanta({ resumen, onActualizar }) {
         <div className="en-planta-det">
           <span><b>{resumen.empleados}</b> empleados</span>
           <span><b>{resumen.visitantes}</b> proveedores y visitas{resumen.empresas ? ` (${resumen.empresas} empresa${resumen.empresas === 1 ? '' : 's'})` : ''}</span>
+          {resumen.pendientes?.length > 0 && <span style={{ color: '#b45309' }}><b>{resumen.pendientes.length}</b> esperando autorización de ingreso (no se cuentan)</span>}
         </div>
         <div className="espacio" />
         <button className="btn btn-sm" onClick={() => setVer(!ver)}>{ver ? 'Ocultar' : 'Ver empleados'}</button>
@@ -35,9 +36,16 @@ function EnPlanta({ resumen, onActualizar }) {
               <span className="muted" style={{ fontSize: 12 }}>desde {e.desde}</span>
             </div>
           ))}
+          {resumen.pendientes?.map((e) => (
+            <div key={`p${e.usuario_id}`} className="caseta-item compacto" style={{ borderLeftColor: '#d97706' }}>
+              <Avatar usuario={{ id: e.usuario_id, nombre: e.nombre, tiene_foto: e.tiene_foto }} tam={28} />
+              <span style={{ flex: 1 }}><b>{e.nombre}</b>
+                <span className="muted" style={{ fontSize: 12 }}> · llegó {e.desde} · {e.estado === 'esperando' ? 'esperando que autoricen su ingreso' : 'falta solicitar su ingreso por retardo'}</span></span>
+            </div>
+          ))}
         </div>
       )}
-      <p className="muted" style={{ fontSize: 11, margin: '8px 0 0' }}>Cuenta a quienes se registraron en caseta. Un ingreso de hace más de 24 h sin salida ya no se cuenta.</p>
+      <p className="muted" style={{ fontSize: 11, margin: '8px 0 0' }}>Cuenta a quienes se registraron en caseta. Quien llegó tarde sin permiso se cuenta hasta que se autoriza su ingreso; un ingreso de hace más de 24 h sin salida ya no se cuenta.</p>
     </div>
   )
 }

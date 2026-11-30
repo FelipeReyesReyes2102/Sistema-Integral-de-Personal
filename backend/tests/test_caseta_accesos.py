@@ -115,3 +115,39 @@ def test_visita_valida_datos_y_solo_caseta():
     ana = login("ana@empresa.com", "Cambiar123")
     assert ana.get("/api/caseta/visitas").status_code == 403
     assert ana.get("/api/caseta/accesos/resumen").status_code == 403
+
+
+def test_ingreso_sin_permiso_no_cuenta_hasta_autorizar():
+    from datetime import time
+
+    from app.models import Permiso
+    from app.sedes import ahora_en
+    cas = _caseta()
+    uid = _usuario("ana@empresa.com")
+    _sin_turno(uid)
+    with SessionLocal() as db:
+        u = db.get(Usuario, uid)
+        ahora_l = ahora_en(u.sede).replace(tzinfo=None)
+        db.add(MovimientoCaseta(sede_id=u.sede_id, clase="persona", tipo="entrada", usuario_id=uid, con_permiso=False,
+                                detalle="Llegó después de su hora", fecha=ahora_l.date(), hora=ahora_l.time().replace(second=0, microsecond=0)))
+        db.commit()
+    res = cas.get("/api/caseta/accesos/resumen").json()
+    assert all(e["usuario_id"] != uid for e in res["empleados_dentro"])
+    assert any(p["usuario_id"] == uid and p["estado"] == "sin_solicitud" for p in res["pendientes"])
+    with SessionLocal() as db:
+        p = Permiso(usuario_id=uid, tipo="llegada_tarde", fecha=ahora_l.date(), hora_inicio=time(8, 0), hora_fin=time(9, 0),
+                    horas=1, motivo="Acceso a planta por retardo", estado="solicitado", registrado_por_id=uid)
+        db.add(p)
+        db.commit()
+        pid = p.id
+    res = cas.get("/api/caseta/accesos/resumen").json()
+    assert any(p["usuario_id"] == uid and p["estado"] == "esperando" for p in res["pendientes"]), res
+    with SessionLocal() as db:
+        db.get(Permiso, pid).estado = "validado"
+        db.commit()
+    res = cas.get("/api/caseta/accesos/resumen").json()
+    assert any(e["usuario_id"] == uid for e in res["empleados_dentro"]) and all(p["usuario_id"] != uid for p in res["pendientes"])
+    with SessionLocal() as db:
+        db.delete(db.get(Permiso, pid))
+        db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == uid).delete()
+        db.commit()
