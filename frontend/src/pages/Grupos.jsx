@@ -68,17 +68,19 @@ export default function Grupos() {
   const cargar = () => api('/grupos').then(setLista)
   useEffect(() => { cargar() }, [])
 
-  async function guardar() {
+  // `luegoProgramar`: después de guardar abre la programación de las semanas del año de ese grupo
+  async function guardar(luegoProgramar = false) {
     setError('')
     const body = {
       ...form, dias_trabajo: Number(form.dias_trabajo), dias_descanso: Number(form.dias_descanso),
       fecha_inicio_ciclo: form.fecha_inicio_ciclo || null,
+      patron_semanas: form.tipo_ciclo === 'semanas' ? (form.patron_semanas || VACIO.patron_semanas) : form.patron_semanas,
     }
     try {
-      if (form.id) await api(`/grupos/${form.id}`, { method: 'PUT', body })
-      else await api('/grupos', { method: 'POST', body })
+      const g = form.id ? await api(`/grupos/${form.id}`, { method: 'PUT', body }) : await api('/grupos', { method: 'POST', body })
       setForm(null)
       cargar()
+      if (luegoProgramar) setProgramar(g)
     } catch (e) {
       setError(e.message)
     }
@@ -183,13 +185,19 @@ export default function Grupos() {
 
       {form && (
         <Modal titulo={form.id ? 'Editar grupo' : 'Nuevo grupo'} onClose={() => setForm(null)}
-          pie={<><button className="btn" onClick={() => setForm(null)}>Cancelar</button><button className="btn btn-primary" onClick={guardar}>Guardar</button></>}>
+          pie={<>
+            <button className="btn" onClick={() => setForm(null)}>Cancelar</button>
+            {form.tipo_ciclo !== 'rotativo' && <button className="btn" onClick={() => guardar(true)} title="Guarda el grupo y abre las 52 semanas del año para ajustarlas una por una">
+              <CalendarRange size={15} /> Guardar y programar semanas</button>}
+            <button className="btn btn-primary" onClick={() => guardar()}>Guardar</button>
+          </>}>
           <div className="form-grid">
             <label className="campo">Nombre<input value={form.nombre} onChange={set('nombre')} /></label>
             <label className="campo">Color<input type="color" value={form.color} onChange={set('color')} style={{ height: 36, padding: 2 }} /></label>
             <label className="campo full">Descripción<input value={form.descripcion || ''} onChange={set('descripcion')} /></label>
             <label className="campo full">Tipo de ciclo
-              <select value={form.tipo_ciclo} onChange={set('tipo_ciclo')}>
+              <select value={form.tipo_ciclo} onChange={(e) => setForm({ ...form, tipo_ciclo: e.target.value,
+                fecha_inicio_ciclo: form.fecha_inicio_ciclo || hoyISO(), patron_semanas: form.patron_semanas || VACIO.patron_semanas })}>
                 <option value="rotativo">Rotativo (N días de trabajo x M de descanso)</option>
                 <option value="semanal">Semanal (días fijos)</option>
                 <option value="semanas">Semanas alternas (cada semana con sus días, p. ej. lun–jue y mar–vie)</option>
