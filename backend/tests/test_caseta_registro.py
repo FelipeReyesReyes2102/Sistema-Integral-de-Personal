@@ -60,6 +60,18 @@ def _limpiar(uid, *permisos):
         db.commit()
 
 
+def _escanear(cas, codigo, tipo):
+    """Como la app: revisa si procede y solo entonces registra (los intentos sin permiso no se guardan)."""
+    r = cas.post("/api/caseta/accesos/empleado/revisar", json={"codigo": codigo, "tipo": tipo})
+    assert r.status_code == 200, r.text
+    rev = r.json()
+    if not rev["con_permiso"]:
+        return rev
+    r = cas.post("/api/caseta/accesos/empleado", json={"codigo": codigo, "tipo": tipo})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
 def test_qr_del_empleado():
     carlos = entrar("carlos@empresa.com")
     mio = carlos.get("/api/caseta/qr/mio").json()
@@ -71,9 +83,10 @@ def test_qr_del_empleado():
     # Un QR alterado o ajeno no sirve
     cas = _caseta()
     falso = mio["codigo"][:-1] + ("0" if mio["codigo"][-1] != "0" else "1")
-    assert cas.post("/api/caseta/escanear", json={"codigo": falso}).status_code == 422
-    assert cas.post("/api/caseta/escanear", json={"codigo": "hola"}).status_code == 422
-    assert carlos.post("/api/caseta/escanear", json={"codigo": mio["codigo"]}).status_code == 403
+    revisar = "/api/caseta/accesos/empleado/revisar"
+    assert cas.post(revisar, json={"codigo": falso, "tipo": "entrada"}).status_code == 422
+    assert cas.post(revisar, json={"codigo": "hola", "tipo": "entrada"}).status_code == 422
+    assert carlos.post(revisar, json={"codigo": mio["codigo"], "tipo": "entrada"}).status_code == 403
 
 
 def test_salida_y_regreso_con_permiso_y_sin_permiso():
@@ -84,23 +97,23 @@ def test_salida_y_regreso_con_permiso_y_sin_permiso():
     _limpiar(otro)
     pid = _permiso(uid, "salida_intermedia", -5, 60)
     try:
-        r = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid)})
-        assert r.status_code == 201, r.text
-        s = r.json()
+        s = _escanear(cas, _qr_de(uid), "salida")
         assert s["tipo"] == "salida" and s["con_permiso"] and s["permiso"]["id"] == pid and "regresar" in s["mensaje"]
         # Doble escaneo seguido: el mismo registro
-        again = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid)}).json()
+        again = cas.post("/api/caseta/accesos/empleado", json={"codigo": _qr_de(uid), "tipo": "salida"}).json()
         assert again["repetido"] and again["id"] == s["id"]
         # Regreso
-        e = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid), "tipo": "entrada"}).json()
+        e = _escanear(cas, _qr_de(uid), "entrada")
         assert e["tipo"] == "entrada" and e["con_permiso"] and "Regreso" in e["mensaje"]
 
-        # Sin permiso: se guarda, pero no válido
-        n = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(otro)}).json()
-        assert n["tipo"] == "salida" and n["con_permiso"] is False and "No tiene" in n["mensaje"]
+        # Sin permiso: si no procede, no se guarda nada
+        n = _escanear(cas, _qr_de(otro), "salida")
+        if not n["con_permiso"]:
+            with SessionLocal() as db:
+                assert not db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == otro).count()
 
         movs = cas.get("/api/caseta/movimientos", params={"clase": "persona"}).json()
-        assert {m["id"] for m in movs} >= {s["id"], e["id"], n["id"]}
+        assert {m["id"] for m in movs} >= {s["id"], e["id"]}
     finally:
         _limpiar(uid, pid)
         _limpiar(otro)
@@ -112,13 +125,13 @@ def test_salida_antes_de_hora_y_llegada_tarde():
     _limpiar(uid)
     temprano = _permiso(uid, "salida_temprana", 120, 180)
     try:
-        r = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid)}).json()
+        r = _escanear(cas, _qr_de(uid), "salida")
         assert r["tipo"] == "salida" and r["con_permiso"] is False and "todavía no es hora" in r["mensaje"]
     finally:
         _limpiar(uid, temprano)
     tarde = _permiso(uid, "llegada_tarde", -60, 5)
     try:
-        r = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid)}).json()
+        r = _escanear(cas, _qr_de(uid), "entrada")
         assert r["tipo"] == "entrada" and r["con_permiso"] and "Llegada tarde autorizada" in r["mensaje"]
     finally:
         _limpiar(uid, tarde)
@@ -243,14 +256,14 @@ def test_tolerancias_configurables_por_sede():
                                                                   "aprobacion_gh_vacaciones", "aprobacion_gh_permisos")},
                                            "tol_salida_antes": 5})
         assert r.status_code == 200 and r.json()["tol_salida_antes"] == 5
-        m = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid), "tipo": "salida"}).json()
+        m = _escanear(cas, _qr_de(uid), "salida")
         assert not m["con_permiso"] and "todavía no es hora" in m["mensaje"]
         # Con 15 min sí (un segundo escaneo como entrada intermedia no aplica: se limpia antes)
         _limpiar(uid)
         with SessionLocal() as db:
             db.get(Usuario, uid).sede.tol_salida_antes = 15
             db.commit()
-        m = cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid), "tipo": "salida"}).json()
+        m = _escanear(cas, _qr_de(uid), "salida")
         assert m["con_permiso"]
         assert adm.put("/api/politica", json={"tol_salida_antes": 500}).status_code == 422
     finally:
@@ -267,7 +280,7 @@ def test_qr_desactivado_y_uso_del_permiso_con_un_clic():
     uid = _usuario("carlos@empresa.com")
     carlos = entrar("carlos@empresa.com")
     assert carlos.get("/api/caseta/qr/mio").json() == {"activo": False}
-    assert cas.post("/api/caseta/escanear", json={"codigo": _qr_de(uid)}).status_code == 422
+    assert cas.post("/api/caseta/accesos/empleado/revisar", json={"codigo": _qr_de(uid), "tipo": "salida"}).status_code == 422
     salida = _permiso(uid, "salida_intermedia", -5, 60)   # sale ahora y regresa en una hora
     tarde = _permiso(uid, "llegada_tarde", -60, 0)
     try:

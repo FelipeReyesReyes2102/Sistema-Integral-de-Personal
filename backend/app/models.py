@@ -260,8 +260,7 @@ class Grupo(Base):
     dias_trabajo: Mapped[int] = mapped_column(Integer, default=4)
     dias_descanso: Mapped[int] = mapped_column(Integer, default=4)
     fecha_inicio_ciclo: Mapped[date | None] = mapped_column(Date)
-    # semanas: un patrón por semana que se repite desde la semana de fecha_inicio_ciclo, p. ej. "0,1,2,3|1,2,3,4"
-    # (semana 1 de lunes a jueves, semana 2 de martes a viernes, y vuelve a empezar)
+    # Sin uso (lo reemplazó «Programar semanas del año», tabla grupos_semanas); se conserva la columna en la base
     patron_semanas: Mapped[str | None] = mapped_column(String(200))
     color: Mapped[str] = mapped_column(String(9), default="#1976d2")
     activo: Mapped[bool] = mapped_column(Boolean, default=True)

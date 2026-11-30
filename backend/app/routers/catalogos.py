@@ -142,6 +142,7 @@ class SemanaIn(BaseModel):
 class SemanasIn(BaseModel):
     anio: int = Field(ge=2000, le=2100)
     semanas: list[SemanaIn] = Field(max_length=60)
+    dias_base: list[int] | None = Field(None, max_length=7)   # días de las semanas sin cambios (ciclo semanal)
 
 
 def _semanas_del_anio(anio: int) -> list[date]:
@@ -158,8 +159,7 @@ def _semanas_del_anio(anio: int) -> list[date]:
 def _ciclo_grupo(g: Grupo):
     from .. import reglas
     return reglas.Ciclo(tipo=g.tipo_ciclo, dias_semana=reglas.parse_dias_semana(g.dias_semana),
-                        dias_trabajo=g.dias_trabajo, dias_descanso=g.dias_descanso, fecha_inicio=g.fecha_inicio_ciclo,
-                        semanas=reglas.parse_patron_semanas(g.patron_semanas))
+                        dias_trabajo=g.dias_trabajo, dias_descanso=g.dias_descanso, fecha_inicio=g.fecha_inicio_ciclo)
 
 
 @router.get("/grupos/{grupo_id}/semanas")
@@ -176,7 +176,7 @@ def semanas_grupo(grupo_id: int, anio: int, db: Session = Depends(get_db), _=Dep
         res.append({"lunes": lunes.isoformat(), "domingo": (lunes + timedelta(days=6)).isoformat(),
                     "dias": [int(x) for x in p.dias.split(",") if x] if p else del_ciclo,
                     "ciclo": del_ciclo, "programada": p is not None})
-    return {"anio": anio, "semanas": res}
+    return {"anio": anio, "semanas": res, "dias_base": [int(x) for x in (g.dias_semana or "").split(",") if x]}
 
 
 @router.put("/grupos/{grupo_id}/semanas")
@@ -187,6 +187,11 @@ def programar_semanas(grupo_id: int, data: SemanasIn, db: Session = Depends(get_
     if g.tipo_ciclo == "rotativo":
         raise HTTPException(400, "Las semanas se programan en grupos con ciclo semanal o de semanas alternas.")
     validos = set(_semanas_del_anio(data.anio))
+    if data.dias_base is not None:
+        base = sorted({d for d in data.dias_base if 0 <= d <= 6})
+        if not base:
+            raise HTTPException(422, "Elige al menos un día base de trabajo.")
+        g.dias_semana = ",".join(map(str, base))
     ciclo = _ciclo_grupo(g)
     prog = {s.lunes: s for s in g.semanas_programadas}
     cambios = 0
@@ -378,14 +383,7 @@ def _validar_grupo(data: GrupoIn):
         raise HTTPException(400, "Un ciclo rotativo requiere la fecha de inicio del ciclo")
     if data.tipo_ciclo == "semanal" and not data.dias_semana.strip():
         raise HTTPException(400, "Selecciona al menos un día de la semana")
-    if data.tipo_ciclo == "semanas":
-        from ..reglas import parse_patron_semanas
-        semanas = parse_patron_semanas(data.patron_semanas)
-        if not data.fecha_inicio_ciclo:
-            raise HTTPException(400, "Indica en qué semana empieza la semana 1 del ciclo")
-        if not 2 <= len(semanas) <= 8 or any(not s for s in semanas):
-            raise HTTPException(400, "Planea de 2 a 8 semanas y elige al menos un día en cada una")
-        data.patron_semanas = "|".join(",".join(str(d) for d in s) for s in semanas)
+
 
 
 # ---------------- Festivos ----------------

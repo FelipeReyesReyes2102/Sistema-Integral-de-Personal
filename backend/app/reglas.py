@@ -71,7 +71,6 @@ class Ciclo:
     dias_trabajo: int = 4
     dias_descanso: int = 4
     fecha_inicio: date | None = None
-    semanas: tuple[tuple[int, ...], ...] = ()   # semanas alternas: días de cada semana, en orden
     programadas: dict = field(default_factory=dict)  # {lunes: (días,)}: semanas programadas a mano (mandan)
 
     def es_laboral(self, d: date) -> bool:
@@ -86,22 +85,7 @@ class Ciclo:
         if self.tipo == "rotativo" and self.fecha_inicio and (self.dias_trabajo + self.dias_descanso) > 0:
             pos = (d - self.fecha_inicio).days % (self.dias_trabajo + self.dias_descanso)
             return pos < self.dias_trabajo
-        if self.tipo == "semanas" and self.fecha_inicio and self.semanas:
-            return d.weekday() in self.semanas[self.semana_de(d)]
         return d.weekday() in self.dias_semana
-
-    def semana_de(self, d: date) -> int:
-        """Índice (0 = semana 1) de la semana del ciclo en que cae `d` (las semanas empiezan en lunes)."""
-        lunes = self.fecha_inicio - timedelta(days=self.fecha_inicio.weekday())
-        return ((d - lunes).days // 7) % len(self.semanas)
-
-
-def parse_patron_semanas(texto: str | None) -> tuple[tuple[int, ...], ...]:
-    """"0,1,2,3|1,2,3,4" -> ((0, 1, 2, 3), (1, 2, 3, 4)). Una semana vacía queda como ()."""
-    if not texto:
-        return ()
-    return tuple(tuple(sorted({int(x) for x in s.split(",") if x.strip().isdigit() and 0 <= int(x) <= 6}))
-                 for s in texto.split("|"))
 
 
 def parse_dias_semana(texto: str | None) -> tuple[int, ...]:
@@ -122,7 +106,7 @@ def extremos_no_laborales(inicio: date, fin: date, ciclo: Ciclo, festivos: set[d
         if d in festivos:
             motivo = "es festivo"
         elif not ciclo.es_laboral(d):
-            motivo = "es fin de semana" if ciclo.tipo in ("semanal", "semanas") and d.weekday() >= 5 else "es día de descanso"
+            motivo = "es fin de semana" if ciclo.tipo == "semanal" and d.weekday() >= 5 else "es día de descanso"
         else:
             continue
         errores.append(f"{etiqueta} ({DIAS_CORTOS[d.weekday()]} {d:%d/%m/%Y}) {motivo}: elige un día laboral.")

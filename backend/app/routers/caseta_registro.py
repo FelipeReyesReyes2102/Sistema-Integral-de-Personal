@@ -1,8 +1,8 @@
 """Caseta (app de Android): registro de entradas y salidas por QR, equipos de cómputo por código de barras y avisos.
 
 - Cada empleado tiene un QR firmado (HMAC con la clave del servidor) que muestra en SIP-O o en su gafete.
-  Al escanearlo, caseta registra su salida o su entrada y SIP-O valida si tiene un permiso por horas aprobado
-  para ese momento. Siempre se guarda el movimiento, con o sin permiso, para que quede constancia.
+  El ingreso y la salida con ese QR (o buscando a la persona) se registran en la pestaña Accesos
+  (routers/caseta_accesos.py); aquí quedan el QR, el uso del permiso con un clic, los equipos y los avisos.
 - Los equipos de cómputo se registran por su código de barras (etiqueta de inventario o número de serie): salida o
   entrada, quién lo lleva y si tiene un permiso «Salida de equipo» aprobado para hoy.
 - /avisos devuelve los permisos por horas aprobados de hoy y de las próximas 48 horas; la app los compara con los que ya
@@ -187,86 +187,6 @@ def persona_qr(codigo: str, db: Session = Depends(get_db), user: Usuario = Depen
     if not qr_activo(u):
         raise HTTPException(422, QR_APAGADO)
     return _persona(u)
-
-
-class EscaneoIn(BaseModel):
-    codigo: str = Field(min_length=1, max_length=200)
-    tipo: str | None = Field(default=None, pattern="^(entrada|salida)$")  # para corregir lo que propone SIP-O
-
-
-def _decidir(db: Session, u: Usuario, ahora_local: datetime, tipo: str | None) -> tuple[str, Permiso | None, bool, str]:
-    """Qué movimiento es (si caseta no lo eligió), con qué permiso y si es válido. Devuelve (tipo, permiso, válido, texto)."""
-    dia, hora = ahora_local.date(), ahora_local.time()
-    permisos = _permisos_por_horas(db, u, dia)
-    movs = list(db.scalars(select(MovimientoCaseta).where(
-        MovimientoCaseta.clase == "persona", MovimientoCaseta.usuario_id == u.id, MovimientoCaseta.fecha == dia)
-        .order_by(MovimientoCaseta.id)))
-    usados = {m.permiso_id for m in movs if m.permiso_id and m.con_permiso}
-    ultimo = movs[-1] if movs else None
-    salidas = [p for p in permisos if _es_salida(p) and p.id not in usados]
-    entradas = [p for p in permisos if not _es_salida(p) and p.id not in usados]
-
-    if tipo is None:
-        if ultimo and ultimo.tipo == "salida":
-            tipo = "entrada"
-        elif entradas and not salidas:
-            tipo = "entrada"
-        else:
-            tipo = "salida"
-
-    def dt(t: time) -> datetime:
-        return datetime.combine(dia, t)
-
-    def tol(campo: str) -> timedelta:
-        v = getattr(u.sede, campo, None) if u.sede else None
-        return timedelta(minutes=TOLERANCIA_DEFECTO if v is None else v)
-
-    if tipo == "salida":
-        if not salidas:
-            return tipo, None, False, "No tiene un permiso de salida aprobado para hoy."
-        # El permiso cuya hora de salida está más cerca de ahora
-        p = min(salidas, key=lambda x: abs(dt(x.hora_inicio) - ahora_local))
-        if ahora_local < dt(p.hora_inicio) - tol("tol_salida_antes"):
-            return tipo, p, False, f"Su permiso es para salir a las {_hhmm(p.hora_inicio)}; todavía no es hora."
-        if p.tipo == "salida_intermedia":
-            return tipo, p, True, f"Salida autorizada. Debe regresar a las {_hhmm(p.hora_fin)}."
-        return tipo, p, True, "Salida autorizada."
-
-    # Entrada: regreso de una salida durante la jornada o llegada tarde con permiso
-    if ultimo and ultimo.tipo == "salida" and ultimo.permiso_id:
-        p = ultimo.permiso
-        tarde = p and p.tipo == "salida_intermedia" and ahora_local > dt(p.hora_fin) + tol("tol_regreso_despues")
-        return tipo, p, True, (f"Regreso registrado, después de la hora autorizada ({_hhmm(p.hora_fin)})." if tarde
-                               else "Regreso registrado.")
-    if entradas:
-        p = entradas[0]
-        if ahora_local > dt(p.hora_fin) + tol("tol_llegada_despues"):
-            return tipo, p, False, (f"Su llegada tarde estaba autorizada hasta las {_hhmm(p.hora_fin)}; "
-                                    "llegó después. Solicita su ingreso por retardo.")
-        return tipo, p, True, f"Llegada tarde autorizada (entrada a las {_hhmm(p.hora_fin)})."
-    return tipo, None, False, "No tiene un permiso aprobado para entrar a esta hora. Solicita su ingreso por retardo."
-
-
-@router.post("/escanear", status_code=201)
-def escanear(data: EscaneoIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
-    uid = leer_qr(db, data.codigo)
-    if uid is None:
-        raise HTTPException(422, "El código no es un QR de empleado de SIP-O.")
-    u = _empleado_visible(db, user, uid)
-    if not qr_activo(u):
-        raise HTTPException(422, QR_APAGADO)
-    ahora_local = ahora_en(u.sede).replace(second=0, microsecond=0)
-    # Doble escaneo seguido: se devuelve el mismo registro
-    previo = db.scalar(select(MovimientoCaseta).where(
-        MovimientoCaseta.clase == "persona", MovimientoCaseta.usuario_id == u.id).order_by(MovimientoCaseta.id.desc()))
-    if (previo and previo.fecha == ahora_local.date() and (data.tipo in (None, previo.tipo))
-            and abs(datetime.combine(previo.fecha, previo.hora) - ahora_local) <= DOBLE_ESCANEO):
-        return {**_fila_mov(db, previo), "mensaje": previo.detalle, "repetido": True}
-    tipo, permiso, valido, texto = _decidir(db, u, ahora_local, data.tipo)
-    m = _guardar(db, user, sede_id=u.sede_id, clase="persona", tipo=tipo, usuario_id=u.id,
-                 permiso_id=permiso.id if permiso else None, con_permiso=valido, detalle=texto,
-                 fecha=ahora_local.date(), hora=ahora_local.time())
-    return {**_fila_mov(db, m), "mensaje": texto, "repetido": False}
 
 
 # ---------------- Uso del permiso con un clic (sin QR) ----------------

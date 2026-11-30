@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Camera, CheckCircle2, Keyboard, Laptop, QrCode, RefreshCw, Search, Send, UserRound, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Camera, CheckCircle2, Keyboard, Laptop, QrCode, RefreshCw, Search, UserRound, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { esNativo, escanearNativo } from '../nativo'
 import Avatar from './Avatar'
@@ -88,7 +88,8 @@ export function Escanear({ formato, texto, onCodigo, ocupado }) {
   )
 }
 
-export function Resultado({ r, onCambiar, onSolicitar }) {
+/** Resultado de un registro de equipo (salida o entrada). */
+function Resultado({ r }) {
   const ok = r.con_permiso
   const titulo = r.clase === 'equipo'
     ? `${r.tipo === 'salida' ? 'SALIDA' : 'ENTRADA'} DE EQUIPO ${ok ? 'REGISTRADA' : 'SIN PERMISO'}`
@@ -109,61 +110,6 @@ export function Resultado({ r, onCambiar, onSolicitar }) {
       {r.equipo_codigo && <div style={{ marginTop: 8 }}><Laptop size={14} /> Equipo <b>{r.equipo_codigo}</b></div>}
       <p style={{ margin: '10px 0 0' }}>{r.mensaje || r.detalle}</p>
       <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Registrado a las {r.hora}{r.repetido ? ' (ya se había registrado hace un momento)' : ''}</div>
-      <div className="fila" style={{ marginTop: 10, gap: 8 }}>
-        {r.clase === 'persona' && onCambiar && (
-          <button className="btn btn-sm" onClick={onCambiar}>
-            {r.tipo === 'salida' ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />} Era {r.tipo === 'salida' ? 'una entrada' : 'una salida'}
-          </button>
-        )}
-        {r.clase === 'persona' && !ok && r.tipo === 'entrada' && onSolicitar && (
-          <button className="btn btn-sm btn-primary" onClick={onSolicitar}><Send size={14} /> Solicitar ingreso por retardo</button>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function Personas({ onSolicitar, onCambio }) {
-  const [res, setRes] = useState(null)
-  const [ocupado, setOcupado] = useState(false)
-  const [error, setError] = useState('')
-  const ultimo = useRef('')
-
-  async function registrar(codigo, tipo) {
-    setOcupado(true)
-    setError('')
-    try {
-      ultimo.current = codigo
-      const r = await api('/caseta/escanear', { method: 'POST', body: { codigo, tipo } })
-      setRes(r)
-      vibrar(r.con_permiso)
-      onCambio()
-    } catch (e) {
-      setRes(null)
-      setError(e.message)
-      vibrar(false)
-    } finally {
-      setOcupado(false)
-    }
-  }
-  async function solicitar() {
-    try {
-      const lista = await api('/caseta/empleados', { query: { usuario_id: res.persona.usuario_id } })
-      const p = lista.find((x) => x.id === res.persona.usuario_id)
-      if (p) onSolicitar(p)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
-  return (
-    <div className="card">
-      <p className="muted" style={{ marginTop: 0 }}>Escanea el <b>QR del empleado</b> (en su gafete o en SIP-O, en «Mi información»). SIP-O registra si sale o entra y revisa si tiene un permiso aprobado para esta hora.</p>
-      <Escanear formato="qr" texto="Escanear QR del empleado" onCodigo={(c) => registrar(c)} ocupado={ocupado} />
-      {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
-      {res && (
-        <Resultado r={res} onSolicitar={solicitar}
-          onCambiar={() => registrar(ultimo.current, res.tipo === 'salida' ? 'entrada' : 'salida')} />
-      )}
     </div>
   )
 }
@@ -317,17 +263,6 @@ export function MovimientosHoy({ version, clase }) {
         ))}
       </div>
     </div>
-  )
-}
-
-/** Pestaña Escanear de Caseta: entradas y salidas de personas con su QR (solo si la sede tiene el QR activo). */
-export default function CasetaEscaneo({ onSolicitar }) {
-  const [version, setVersion] = useState(0)
-  return (
-    <>
-      <Personas onSolicitar={onSolicitar} onCambio={() => setVersion((v) => v + 1)} />
-      <MovimientosHoy version={version} clase="persona" />
-    </>
   )
 }
 
