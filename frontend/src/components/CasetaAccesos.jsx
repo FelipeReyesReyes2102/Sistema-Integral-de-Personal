@@ -8,44 +8,45 @@ import { Escanear, MovimientosHoy, Resultado } from './CasetaEscaneo'
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
 const TIPOS = { proveedor: 'Proveedor', visita: 'Visita' }
 
-/** Conteo de personas en planta: empleados con ingreso sin salida (24 h) y visitas dentro. */
+/** Personas que debe haber en planta: empleados en turno menos ausencias, más proveedores y visitas dentro. */
 function EnPlanta({ resumen, onActualizar }) {
   const [ver, setVer] = useState(false)
   if (!resumen) return null
+  const f = resumen.fuera || {}
+  const restas = [['vacaciones', 'de vacaciones'], ['incapacidad', 'con incapacidad'], ['permiso_dia', 'con permiso de día'],
+    ['permiso', 'fuera por permiso'], ['salio', 'registraron su salida']].filter(([k]) => f[k] > 0)
   return (
     <div className="card en-planta">
       <div className="fila" style={{ gap: 14, flexWrap: 'wrap' }}>
         <Users size={26} />
-        <div><div className="en-planta-num">{resumen.total}</div><div className="muted" style={{ fontSize: 12 }}>personas en planta</div></div>
+        <div><div className="en-planta-num">{resumen.total}</div><div className="muted" style={{ fontSize: 12 }}>deben estar en planta</div></div>
         <div className="en-planta-det">
-          <span><b>{resumen.empleados}</b> empleados</span>
+          <span><b>{resumen.empleados}</b> empleados <span className="muted">({resumen.en_turno} en turno ahora)</span></span>
           <span><b>{resumen.visitantes}</b> proveedores y visitas{resumen.empresas ? ` (${resumen.empresas} empresa${resumen.empresas === 1 ? '' : 's'})` : ''}</span>
-          {resumen.pendientes?.length > 0 && <span style={{ color: '#b45309' }}><b>{resumen.pendientes.length}</b> esperando autorización de ingreso (no se cuentan)</span>}
         </div>
         <div className="espacio" />
-        <button className="btn btn-sm" onClick={() => setVer(!ver)}>{ver ? 'Ocultar' : 'Ver empleados'}</button>
+        {resumen.ausentes?.length > 0 && <button className="btn btn-sm" onClick={() => setVer(!ver)}>{ver ? 'Ocultar' : `Fuera de planta (${resumen.ausentes.length})`}</button>}
         <button className="btn btn-sm" onClick={onActualizar} title="Actualizar"><RefreshCw size={14} /></button>
       </div>
+      {restas.length > 0 && (
+        <div className="en-planta-restas">
+          {restas.map(([k, t]) => <span key={k}>−{f[k]} {t}</span>)}
+        </div>
+      )}
       {ver && (
         <div className="caseta-lista" style={{ marginTop: 10 }}>
-          {resumen.empleados_dentro.length === 0 && <div className="muted" style={{ padding: 8 }}>No hay empleados con ingreso registrado.</div>}
-          {resumen.empleados_dentro.map((e) => (
+          {resumen.ausentes.map((e) => (
             <div key={e.usuario_id} className="caseta-item compacto">
               <Avatar usuario={{ id: e.usuario_id, nombre: e.nombre, tiene_foto: e.tiene_foto }} tam={28} />
-              <span style={{ flex: 1 }}><b>{e.nombre}</b></span>
-              <span className="muted" style={{ fontSize: 12 }}>desde {e.desde}</span>
-            </div>
-          ))}
-          {resumen.pendientes?.map((e) => (
-            <div key={`p${e.usuario_id}`} className="caseta-item compacto" style={{ borderLeftColor: '#d97706' }}>
-              <Avatar usuario={{ id: e.usuario_id, nombre: e.nombre, tiene_foto: e.tiene_foto }} tam={28} />
-              <span style={{ flex: 1 }}><b>{e.nombre}</b>
-                <span className="muted" style={{ fontSize: 12 }}> · llegó {e.desde} · {e.estado === 'esperando' ? 'esperando que autoricen su ingreso' : 'falta solicitar su ingreso por retardo'}</span></span>
+              <span style={{ flex: 1, minWidth: 0 }}><b>{e.nombre}</b>
+                <span className="muted" style={{ fontSize: 12 }}> · {e.motivo}{e.detalle ? ` (${e.detalle})` : ''}</span></span>
             </div>
           ))}
         </div>
       )}
-      <p className="muted" style={{ fontSize: 11, margin: '8px 0 0' }}>Cuenta a quienes se registraron en caseta. Quien llegó tarde sin permiso se cuenta hasta que se autoriza su ingreso; un ingreso de hace más de 24 h sin salida ya no se cuenta.</p>
+      <p className="muted" style={{ fontSize: 11, margin: '8px 0 0' }}>
+        Según los turnos de este momento{resumen.hora ? ` (${resumen.hora})` : ''}: no cuenta a quien está de vacaciones, con incapacidad, con permiso de día, fuera por un permiso o que registró su salida en caseta.
+      </p>
     </div>
   )
 }

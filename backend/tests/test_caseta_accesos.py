@@ -23,7 +23,6 @@ def test_ingreso_y_salida_de_empleado_y_conteo():
     cas = _caseta()
     uid = _usuario("ana@empresa.com")
     _sin_turno(uid)
-    antes = cas.get("/api/caseta/accesos/resumen").json()
 
     r = cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid})
     assert r.status_code == 201, r.text
@@ -31,9 +30,8 @@ def test_ingreso_y_salida_de_empleado_y_conteo():
     assert d["tipo"] == "entrada" and d["con_permiso"] and d["mensaje"] == "Ingreso registrado."
     assert d["registrado_por"] == "Guardia Caseta"
     res = cas.get("/api/caseta/accesos/resumen").json()
-    assert res["empleados"] == antes["empleados"] + 1
-    yo = next(e for e in res["empleados_dentro"] if e["usuario_id"] == uid)
-    assert "numero_empleado" not in yo  # caseta no ve la nómina
+    assert {"empleados", "en_turno", "fuera", "ausentes", "visitantes", "total"} <= res.keys()
+    assert all("numero_empleado" not in x for x in res["ausentes"])  # caseta no ve la nómina
 
     # Doble toque: no se duplica
     assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid}).json()["repetido"]
@@ -45,7 +43,6 @@ def test_ingreso_y_salida_de_empleado_y_conteo():
     finally:
         _qr(False)
     assert r.status_code == 201 and r.json()["tipo"] == "salida" and r.json()["con_permiso"]
-    assert cas.get("/api/caseta/accesos/resumen").json()["empleados"] == antes["empleados"]
     assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "salida"}).status_code == 422
 
 
@@ -117,37 +114,59 @@ def test_visita_valida_datos_y_solo_caseta():
     assert ana.get("/api/caseta/accesos/resumen").status_code == 403
 
 
-def test_ingreso_sin_permiso_no_cuenta_hasta_autorizar():
-    from datetime import time
+def test_plantilla_esperada_por_turno_y_ausencias():
+    """Deben estar en planta los empleados en turno, menos permisos de día, fuera por permiso y quienes salieron."""
+    from datetime import date, time
 
-    from app.models import Permiso
-    from app.sedes import ahora_en
-    cas = _caseta()
-    uid = _usuario("ana@empresa.com")
-    _sin_turno(uid)
+    from app.models import Permiso, Turno
+    from app.routers.caseta_accesos import plantilla_esperada
+    from app.security import password_inutilizable
+    from app.sedes import sede_principal
+    lunes = datetime(2026, 11, 23, 12, 0)  # lunes sin festivo
     with SessionLocal() as db:
-        u = db.get(Usuario, uid)
-        ahora_l = ahora_en(u.sede).replace(tzinfo=None)
-        db.add(MovimientoCaseta(sede_id=u.sede_id, clase="persona", tipo="entrada", usuario_id=uid, con_permiso=False,
-                                detalle="Llegó después de su hora", fecha=ahora_l.date(), hora=ahora_l.time().replace(second=0, microsecond=0)))
+        sede = sede_principal(db)
+        t = db.query(Turno).filter(Turno.nombre == "Prueba plantilla").first()
+        if not t:
+            t = Turno(sede_id=sede.id, nombre="Prueba plantilla", hora_entrada=time(7, 0), hora_salida=time(19, 0))
+            db.add(t)
+            db.flush()
+        ids = []
+        for n in ("PL-1", "PL-2", "PL-3", "PL-4"):
+            u = db.query(Usuario).filter(Usuario.numero_empleado == n).first()
+            if not u:
+                u = Usuario(numero_empleado=n, nombre=f"Plantilla {n}", rol="planta", sede_id=sede.id, turno_id=t.id,
+                            fecha_ingreso=date(2020, 1, 1), password_hash=password_inutilizable(), activo=True)
+                db.add(u)
+                db.flush()
+            ids.append(u.id)
+        a, b, c, d = ids
+        db.query(Permiso).filter(Permiso.usuario_id.in_(ids)).delete()
+        db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id.in_(ids)).delete()
+        db.add_all([
+            Permiso(usuario_id=a, tipo="home_office", fecha=lunes.date(), hora_inicio=time(7, 0), hora_fin=time(19, 0), horas=12, estado="validado", motivo="x"),
+            Permiso(usuario_id=b, tipo="salida_intermedia", fecha=lunes.date(), hora_inicio=time(11, 0),
+                    hora_fin=time(13, 0), horas=2, estado="validado", motivo="x"),
+            MovimientoCaseta(sede_id=sede.id, clase="persona", tipo="salida", usuario_id=c, con_permiso=False,
+                             fecha=lunes.date(), hora=time(11, 30)),
+        ])
         db.commit()
-    res = cas.get("/api/caseta/accesos/resumen").json()
-    assert all(e["usuario_id"] != uid for e in res["empleados_dentro"])
-    assert any(p["usuario_id"] == uid and p["estado"] == "sin_solicitud" for p in res["pendientes"])
-    with SessionLocal() as db:
-        p = Permiso(usuario_id=uid, tipo="llegada_tarde", fecha=ahora_l.date(), hora_inicio=time(8, 0), hora_fin=time(9, 0),
-                    horas=1, motivo="Acceso a planta por retardo", estado="solicitado", registrado_por_id=uid)
-        db.add(p)
+        r = plantilla_esperada(db, [sede.id], lunes)
+        aus = {x["usuario_id"]: x["motivo"] for x in r["ausentes"]}
+        assert aus[a] == "Permiso de día" and aus[b] == "Fuera por permiso" and aus[c] == "Registró su salida"
+        assert d not in aus
+        assert r["esperados"] == r["en_turno"] - len(aus)
+        # Regresa de su salida durante la jornada: vuelve a contar
+        db.add(MovimientoCaseta(sede_id=sede.id, clase="persona", tipo="entrada", usuario_id=b, con_permiso=True,
+                                permiso_id=db.query(Permiso).filter(Permiso.usuario_id == b).one().id,
+                                fecha=lunes.date(), hora=time(11, 50)))
         db.commit()
-        pid = p.id
-    res = cas.get("/api/caseta/accesos/resumen").json()
-    assert any(p["usuario_id"] == uid and p["estado"] == "esperando" for p in res["pendientes"]), res
-    with SessionLocal() as db:
-        db.get(Permiso, pid).estado = "validado"
-        db.commit()
-    res = cas.get("/api/caseta/accesos/resumen").json()
-    assert any(e["usuario_id"] == uid for e in res["empleados_dentro"]) and all(p["usuario_id"] != uid for p in res["pendientes"])
-    with SessionLocal() as db:
-        db.delete(db.get(Permiso, pid))
-        db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == uid).delete()
+        assert b not in {x["usuario_id"] for x in plantilla_esperada(db, [sede.id], lunes)["ausentes"]}
+        # Fuera de su horario (o en fin de semana) no se espera a nadie de ese turno
+        noche = plantilla_esperada(db, [sede.id], datetime(2026, 11, 23, 21, 0))
+        sabado = plantilla_esperada(db, [sede.id], datetime(2026, 11, 28, 12, 0))
+        for r2 in (noche, sabado):
+            assert not ({a, b, c, d} & {x["usuario_id"] for x in r2["ausentes"]})
+        assert noche["en_turno"] < r["en_turno"]
+        for uid in ids:
+            db.get(Usuario, uid).activo = False
         db.commit()

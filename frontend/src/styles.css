@@ -1060,3 +1060,4 @@ button.ley-especial.oculto { background: #f1f3f6; color: var(--muted); text-deco
 .visita-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .visita-grupo { border: 1px solid var(--border, #d9dee7); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
 .visita-persona { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 14px; }
+.en-planta-restas { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: #7a5b00; }
