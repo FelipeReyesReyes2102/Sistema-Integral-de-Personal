@@ -6,6 +6,8 @@ import { CasetaEquipos } from '../components/CasetaEscaneo'
 import CasetaAccesos from '../components/CasetaAccesos'
 import Avatar from '../components/Avatar'
 import BuscadorPaciente from '../components/BuscadorPaciente'
+import EnPlantaCaseta from '../components/EnPlantaCaseta'
+import Modal from '../components/Modal'
 import { CATEGORIAS, MESES, SALIDAS_EQUIPO, datosEmp, fmtFecha, noEmp } from '../utils'
 
 const ahoraHHMM = () => new Date().toTimeString().slice(0, 5)
@@ -455,7 +457,7 @@ function Pendientes({ lista, onCancelar }) {
 // Motivos frecuentes: un toque y la solicitud queda lista (se puede completar a mano)
 const MOTIVOS_RETARDO = ['Tráfico', 'Falla del transporte público', 'Problema con su vehículo', 'Cita médica', 'Asunto familiar', 'Lluvia o clima']
 
-function Retardos({ lista, inicial, onRegistrado }) {
+function Retardos({ lista, inicial, onRegistrado, soloFormulario = false }) {
   const [emp, setEmp] = useState(inicial || null)
   const [hora, setHora] = useState(ahoraHHMM())
   const [motivo, setMotivo] = useState('')
@@ -535,7 +537,7 @@ function Retardos({ lista, inicial, onRegistrado }) {
         {msg && <div className={`alerta ${msg.ok ? 'ok' : 'error'}`} style={{ marginTop: 12 }}>{msg.t}</div>}
       </div>
 
-      <div className="card" style={{ marginTop: 16 }}>
+      {!soloFormulario && <div className="card" style={{ marginTop: 16 }}>
         <b>Resueltas hoy</b>
         <div className="tabla-wrap" style={{ marginTop: 10 }}>
           <table className="tabla">
@@ -553,7 +555,7 @@ function Retardos({ lista, inicial, onRegistrado }) {
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
     </>
   )
 }
@@ -595,8 +597,8 @@ export default function Caseta() {
     }
   }
 
-  const solicitar = (persona) => { setSeleccion({ ...persona }); setTab('retardos') }
-  const pendientes = lista.filter((r) => r.estado === 'solicitado').length
+  // Solicitud de ingreso por retardo: ventana flotante desde Accesos o Permisos (ya no hay pestaña propia)
+  const solicitar = (persona) => setSeleccion({ ...persona })
 
   return (
     <>
@@ -604,9 +606,7 @@ export default function Caseta() {
         <button className={tab === 'hoy' ? 'activo' : ''} onClick={() => setTab('hoy')}>Permisos</button>
         <button className={tab === 'accesos' ? 'activo' : ''} onClick={() => setTab('accesos')}>Accesos</button>
         <button className={tab === 'equipos' ? 'activo' : ''} onClick={() => setTab('equipos')}>Equipos</button>
-        <button className={tab === 'retardos' ? 'activo' : ''} onClick={() => setTab('retardos')}>
-          Ingreso por retardo{pendientes > 0 && <span className="badge tab-badge" title={`${pendientes} esperando autorización`}>{pendientes}</span>}
-        </button>
+        {!MODO_CASETA && <><div className="espacio" /><EnPlantaCaseta /></>}
       </div>
       {aviso && (
         <div className={`alerta ${aviso.ok ? 'ok' : 'error'} acceso-aviso`} role="alert" onClick={() => setAviso(null)} style={{ marginTop: 0, marginBottom: 12 }}>
@@ -618,7 +618,12 @@ export default function Caseta() {
         : tab === 'equipos' ? <>{SALIDAS_EQUIPO && <EquiposHoy />}<CasetaEquipos qr={qr} /></>
         : tab === 'hoy'
         ? <><PermisosAutorizados onSolicitar={solicitar} pendientesIds={lista.filter((r) => ['solicitado', 'validado'].includes(r.estado)).map((r) => r.usuario_id)} /></>
-        : <Retardos lista={lista} inicial={seleccion} onRegistrado={cargar} />}
+        : null}
+      {seleccion && (
+        <Modal titulo="Solicitar ingreso por retardo" onClose={() => setSeleccion(null)} ancho>
+          <Retardos lista={lista} inicial={seleccion} onRegistrado={cargar} soloFormulario />
+        </Modal>
+      )}
     </>
   )
 }

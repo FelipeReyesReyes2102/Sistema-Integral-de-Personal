@@ -5,9 +5,9 @@
   movimiento siempre se guarda (movimientos_caseta, clase "persona").
 - Proveedores y visitas: un grupo por empresa con el motivo, a quién visitan y los nombres de las personas. Cada
   persona puede salir y regresar por separado; el grupo sigue vigente mientras quede alguien dentro.
-- Personas en planta: los empleados que deben estar según su turno de este momento (con su ciclo de trabajo y los
-  festivos), menos quienes están de vacaciones, incapacitados, con permiso de día, fuera por un permiso por horas o
-  que registraron su salida en caseta; más los proveedores y visitas dentro.
+- Personas en planta: empleados cuyo último movimiento de las últimas 24 h es un ingreso, más las visitas dentro.
+  Un ingreso sin permiso (llegada tarde) no cuenta hasta que se autoriza su ingreso por retardo; mientras, aparece
+  como pendiente.
 - Cada registro guarda a la persona de caseta que lo hizo (la que tocó su nombre al iniciar su turno).
 """
 from datetime import date, datetime, time, timedelta
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from .. import horarios
 from ..database import get_db
-from ..models import SOLICITADO, TIPO_RETARDO, VALIDADO, MovimientoCaseta, Permiso, MovimientoVisita, Usuario, VisitaCaseta, VisitaPersona
+from ..models import RECHAZADO, SOLICITADO, TIPO_RETARDO, VALIDADO, MovimientoCaseta, Permiso, MovimientoVisita, Usuario, VisitaCaseta, VisitaPersona
 from ..security import ahora, auditar
 from ..sedes import ahora_en
 from .caseta import _persona, _sedes, require_caseta
@@ -99,11 +99,12 @@ def decidir_acceso(db: Session, u: Usuario, ahora_local: datetime, tipo: str):
         p = entradas[0]
         if ahora_local > dt(p.hora_fin) + tol("tol_llegada_despues"):
             return p, False, (f"Su llegada tarde estaba autorizada hasta las {_hhmm(p.hora_fin)}; llegó después. "
-                              "Solicita su ingreso por retardo.")
+                              "Solicita su ingreso por retardo; no se cuenta en planta hasta que se autorice.")
         return p, True, f"Llegada tarde autorizada (entrada a las {_hhmm(p.hora_fin)})."
     if diurno and dt(h["entrada"]) + tol("tol_llegada_despues") < ahora_local < dt(h["salida"]):
         return None, False, (f"Llegó después de su hora de entrada ({_hhmm(h['entrada'])}) y no tiene permiso de "
-                             "llegada tarde. Solicita su ingreso por retardo.")
+                             "llegada tarde. Solicita su ingreso por retardo; no se cuenta en planta hasta que se "
+                             "autorice.")
     return None, True, "Ingreso registrado."
 
 
@@ -255,108 +256,44 @@ def entrada_visita(vid: int, data: PersonasIn, db: Session = Depends(get_db), us
 
 
 # ---------------- Personas en planta ----------------
-MOTIVOS = {"vacaciones": "Vacaciones", "incapacidad": "Incapacidad", "permiso_dia": "Permiso de día",
-           "permiso": "Fuera por permiso", "salio": "Registró su salida"}
-
-
-def _turno_actual(u: Usuario, ahora_local: datetime, ciclo, festivos) -> tuple[date, datetime] | None:
-    """(día del turno, hora de inicio) si `ahora` cae dentro de su jornada de hoy o de la de ayer (turno nocturno)."""
-    for d in (ahora_local.date(), ahora_local.date() - timedelta(days=1)):
-        h = horarios.horario_de(u.turno, d)
-        if not h or not h["entrada"] or not h["salida"]:
-            continue
-        ini = datetime.combine(d, h["entrada"])
-        fin = datetime.combine(d, h["salida"])
-        if fin <= ini:
-            fin += timedelta(days=1)
-        if ini <= ahora_local < fin and ciclo.es_laboral(d) and d not in festivos:
-            return d, ini
-    return None
-
-
-def plantilla_esperada(db: Session, sedes: list[int], ahora_local: datetime) -> dict:
-    """Empleados que deben estar en planta ahora según su turno, menos vacaciones, incapacidades, permisos de día y
-    quienes están fuera por un permiso por horas (o registraron su salida en caseta)."""
-    from .. import tipos_permiso
-    from ..models import ROL_CASETA, Incapacidad, SolicitudVacaciones
-    from ..services import ciclo_de, consulta_festivos, jornada_de
-    usuarios = db.scalars(select(Usuario).where(Usuario.sede_id.in_(sedes), Usuario.activo.is_(True),
-                                                Usuario.turno_id.is_not(None), Usuario.rol != ROL_CASETA)).all()
-    ayer = ahora_local.date() - timedelta(days=1)
-    festivos_cache: dict = {}
-    en_turno: dict[int, tuple[Usuario, date, datetime]] = {}
-    for u in usuarios:
-        clave = (u.sede_id, jornada_de(u).categoria)
-        if clave not in festivos_cache:
-            festivos_cache[clave] = {f.fecha for f in db.scalars(consulta_festivos(u, ayer, ahora_local.date()))}
-        t = _turno_actual(u, ahora_local, ciclo_de(u), festivos_cache[clave])
-        if t:
-            en_turno[u.id] = (u, *t)
-    ids = list(en_turno) or [-1]
-    fuera: dict[int, tuple[str, str | None]] = {}
-
-    def cubre(ini: date, fin: date | None, d: date) -> bool:
-        return ini <= d <= (fin or ini)
-
-    for v in db.scalars(select(SolicitudVacaciones).where(
-            SolicitudVacaciones.usuario_id.in_(ids), SolicitudVacaciones.estado == VALIDADO,
-            SolicitudVacaciones.por_horas.is_(False), SolicitudVacaciones.fecha_fin >= ayer)):
-        if cubre(v.fecha_inicio, v.fecha_fin, en_turno[v.usuario_id][1]):
-            fuera.setdefault(v.usuario_id, ("vacaciones", None))
-    for i in db.scalars(select(Incapacidad).where(
-            Incapacidad.usuario_id.in_(ids), Incapacidad.estado.in_((SOLICITADO, VALIDADO)), Incapacidad.fecha_fin >= ayer)):
-        if cubre(i.fecha_inicio, i.fecha_fin, en_turno[i.usuario_id][1]):
-            fuera.setdefault(i.usuario_id, ("incapacidad", None))
-    # Último movimiento en caseta de cada uno desde que empezó su turno
-    ultimo: dict[int, MovimientoCaseta] = {}
-    for m in db.scalars(select(MovimientoCaseta).where(
-            MovimientoCaseta.clase == "persona", MovimientoCaseta.usuario_id.in_(ids), MovimientoCaseta.fecha >= ayer)
-            .order_by(MovimientoCaseta.fecha, MovimientoCaseta.hora, MovimientoCaseta.id)):
-        if datetime.combine(m.fecha, m.hora) >= en_turno[m.usuario_id][2]:
-            ultimo[m.usuario_id] = m
-    for p in db.scalars(select(Permiso).where(Permiso.usuario_id.in_(ids), Permiso.estado == VALIDADO,
-                                              func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= ayer)):
-        u, d, _ini = en_turno[p.usuario_id]
-        if p.usuario_id in fuera or not cubre(p.fecha, p.fecha_fin, d):
-            continue
-        nombre = tipos_permiso.nombre(db, u.sede_id, p.tipo)
-        if tipos_permiso.por_dias(db, u.sede_id, p.tipo):
-            fuera[p.usuario_id] = ("permiso_dia", nombre)
-            continue
-        if not p.hora_inicio or not p.hora_fin:
-            continue
-        a, b = datetime.combine(d, p.hora_inicio), datetime.combine(d, p.hora_fin)
-        m = ultimo.get(p.usuario_id)
-        if p.tipo == TIPO_RETARDO:       # todavía no llega y no ha registrado su entrada
-            if ahora_local < b and not (m and m.tipo == "entrada"):
-                fuera[p.usuario_id] = ("permiso", f"{nombre} hasta {_hhmm(p.hora_fin)}")
-        elif p.tipo == "salida_intermedia":
-            regreso = m and m.tipo == "entrada" and datetime.combine(m.fecha, m.hora) >= a
-            if a <= ahora_local < b and not regreso:
-                fuera[p.usuario_id] = ("permiso", f"{nombre} {_hhmm(p.hora_inicio)}–{_hhmm(p.hora_fin)}")
-        elif ahora_local >= a:           # salida temprana u otros permisos que terminan su jornada
-            fuera[p.usuario_id] = ("permiso", f"{nombre} desde {_hhmm(p.hora_inicio)}")
-    for uid, m in ultimo.items():        # salió por caseta (con o sin permiso) y no ha regresado
-        if uid not in fuera and m.tipo == "salida":
-            fuera[uid] = ("salio", f"a las {_hhmm(m.hora)}")
-    conteo = {k: 0 for k in MOTIVOS}
-    for motivo, _ in fuera.values():
-        conteo[motivo] += 1
-    lista = sorted(fuera.items(), key=lambda x: (x[1][0], en_turno[x[0]][0].nombre))
-    return {
-        "en_turno": len(en_turno), "fuera": conteo, "esperados": len(en_turno) - len(fuera),
-        "ausentes": [{**_persona(en_turno[uid][0]), "motivo": MOTIVOS[mot], "detalle": det} for uid, (mot, det) in lista],
-    }
-
-
 @router.get("/accesos/resumen")
 def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
-    """Personas que debe haber en planta: empleados en turno (menos los que están fuera) más proveedores y visitas."""
     ahora_local = _local(user.sede)
     sedes = _sedes_de(db, user)
-    p = plantilla_esperada(db, sedes, ahora_local)
+    movs = db.scalars(select(MovimientoCaseta).where(
+        MovimientoCaseta.clase == "persona", MovimientoCaseta.sede_id.in_(sedes),
+        MovimientoCaseta.fecha >= ahora_local.date() - timedelta(days=1))
+        .order_by(MovimientoCaseta.fecha, MovimientoCaseta.hora, MovimientoCaseta.id))
+    ultimo: dict[int, MovimientoCaseta] = {}
+    for m in movs:
+        if m.usuario_id:
+            ultimo[m.usuario_id] = m
+    entradas = [m for m in ultimo.values() if m.tipo == "entrada" and m.usuario and m.usuario.activo
+                and ahora_local - datetime.combine(m.fecha, m.hora) <= VENTANA]
+    # Un ingreso sin permiso (llegó tarde) no cuenta en planta hasta que se autoriza su ingreso por retardo
+    sin_permiso = [m for m in entradas if not m.con_permiso]
+    estados = {}
+    if sin_permiso:
+        for p in db.scalars(select(Permiso).where(
+                Permiso.usuario_id.in_([m.usuario_id for m in sin_permiso]), Permiso.tipo == TIPO_RETARDO,
+                Permiso.fecha >= ahora_local.date() - timedelta(days=1)).order_by(Permiso.id)):
+            estados[(p.usuario_id, p.fecha)] = p.estado
+    dentro, pendientes = [], []
+    for m in entradas:
+        estado = VALIDADO if m.con_permiso else estados.get((m.usuario_id, m.fecha))
+        if estado == VALIDADO:
+            dentro.append(m)
+        elif estado != RECHAZADO:
+            pendientes.append((m, "esperando" if estado == SOLICITADO else "sin_solicitud"))
+    dentro.sort(key=lambda m: m.usuario.nombre)
+    pendientes.sort(key=lambda x: x[0].usuario.nombre)
     vigentes = list(db.scalars(select(VisitaCaseta).where(VisitaCaseta.sede_id.in_(sedes), VisitaCaseta.cerrada.is_(None))))
-    visitantes = sum(1 for v in vigentes for x in v.personas if x.dentro)
-    return {"empleados": p["esperados"], "en_turno": p["en_turno"], "fuera": p["fuera"], "ausentes": p["ausentes"],
-            "visitantes": visitantes, "empresas": len(vigentes), "total": p["esperados"] + visitantes,
-            "hora": _hhmm(ahora_local.time())}
+    visitantes = sum(1 for v in vigentes for p in v.personas if p.dentro)
+    return {
+        "empleados": len(dentro), "visitantes": visitantes, "total": len(dentro) + visitantes,
+        "empresas": len(vigentes),
+        "empleados_dentro": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "desde_fecha": m.fecha.isoformat()}
+                             for m in dentro],
+        # Llegaron tarde sin permiso: no cuentan hasta que se autorice su ingreso (esperando = ya se solicitó)
+        "pendientes": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "estado": estado} for m, estado in pendientes],
+    }
