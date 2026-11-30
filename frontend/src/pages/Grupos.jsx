@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Layers, Pencil, Plus, Trash2, UserCheck, Users } from 'lucide-react'
+import { CalendarRange, Layers, Pencil, Plus, Trash2, UserCheck, Users } from 'lucide-react'
 import { api } from '../api'
 import Modal from '../components/Modal'
 import SedeActual from '../components/SedeActual'
@@ -14,6 +14,7 @@ const VACIO = {
 // Semanas alternas: "0,1,2,3|1,2,3,4" <-> [[0,1,2,3],[1,2,3,4]]
 const leerSemanas = (t) => (t || '').split('|').map((s) => s.split(',').filter((x) => x !== '').map(Number))
 const escribirSemanas = (ss) => ss.map((s) => [...s].sort((a, b) => a - b).join(',')).join('|')
+const toISOlocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const lunesDe = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d }
 const fmtCorto = (d) => d.toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })
 
@@ -62,6 +63,7 @@ export default function Grupos() {
   const [miembros, setMiembros] = useState(null)
   const [jefes, setJefes] = useState(null) // {titulo, ruta, sede_id, actuales, nota} de los jefes que se editan
   const [area, setArea] = useState(null) // {grupo, area} cuyos integrantes se editan
+  const [programar, setProgramar] = useState(null) // grupo cuyas semanas del año se programan
   const [error, setError] = useState('')
   const cargar = () => api('/grupos').then(setLista)
   useEffect(() => { cargar() }, [])
@@ -141,6 +143,9 @@ export default function Grupos() {
             </div>
             <div className="muted" style={{ margin: '8px 0' }}>{g.descripcion}</div>
             <div style={{ fontSize: 13 }}>{describirCiclo(g)}</div>
+            {g.tipo_ciclo !== 'rotativo' && (
+              <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setProgramar(g)}><CalendarRange size={14} /> Programar semanas del año</button>
+            )}
             <div className="grupo-jefes" title="Cualquiera de ellos ve a los integrantes en Mi equipo y aprueba sus solicitudes">
               <UserCheck size={14} /> {g.jefes.length ? g.jefes.map((j) => j.nombre).join(', ') : <span className="muted">Sin jefes asignados</span>}
             </div>
@@ -233,6 +238,7 @@ export default function Grupos() {
       )}
       {miembros && <Miembros grupo={miembros} onClose={() => setMiembros(null)} onSaved={() => { setMiembros(null); cargar() }} />}
       {jefes && <JefesGrupo {...jefes} onClose={() => setJefes(null)} onSaved={() => { setJefes(null); cargar() }} />}
+      {programar && <ProgramarSemanas grupo={programar} onClose={() => { setProgramar(null); cargar() }} />}
       {area && <IntegrantesArea {...area} onClose={() => setArea(null)} onSaved={() => { setArea(null); cargar() }} />}
     </>
   )
@@ -409,6 +415,72 @@ function IntegrantesArea({ grupo, area, onClose, onSaved }) {
         </table>
       </div>
       {error && <div className="alerta error">{error}</div>}
+    </Modal>
+  )
+}
+
+/** Programar cada semana del año: se parte del ciclo del grupo y se cambian los días de las semanas que haga falta. */
+function ProgramarSemanas({ grupo, onClose }) {
+  const [anio, setAnio] = useState(new Date().getFullYear())
+  const [semanas, setSemanas] = useState(null)
+  const [error, setError] = useState('')
+  const [aviso, setAviso] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const lunesHoy = toISOlocal(lunesDe(hoyISO()))
+  useEffect(() => {
+    setSemanas(null); setAviso('')
+    api(`/grupos/${grupo.id}/semanas`, { query: { anio } }).then((r) => setSemanas(r.semanas)).catch((e) => setError(e.message))
+  }, [anio])
+  const igual = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+  const cambiar = (i, d) => setSemanas(semanas.map((s, j) => (j !== i ? s : { ...s, dias: s.dias.includes(d) ? s.dias.filter((x) => x !== d) : [...s.dias, d].sort((a, b) => a - b) })))
+  const copiarSiguiente = (i) => setSemanas(semanas.map((s, j) => (j === i + 1 ? { ...s, dias: [...semanas[i].dias] } : s)))
+  async function guardar() {
+    setOcupado(true); setError(''); setAviso('')
+    try {
+      const r = await api(`/grupos/${grupo.id}/semanas`, { method: 'PUT', body: { anio, semanas: semanas.map((s) => ({ lunes: s.lunes, dias: s.dias })) } })
+      setSemanas(r.semanas)
+      setAviso(`Guardado: ${r.semanas.filter((s) => s.programada).length} semana(s) programadas a mano en ${anio}; las demás siguen el ciclo.`)
+    } catch (e) { setError(e.message) } finally { setOcupado(false) }
+  }
+  const fmt = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })
+  return (
+    <Modal titulo={`Programar semanas · ${grupo.nombre}`} onClose={onClose} ancho
+      pie={<><button className="btn" onClick={onClose}>Cerrar</button><button className="btn btn-primary" onClick={guardar} disabled={ocupado || !semanas}>Guardar {anio}</button></>}>
+      <div className="fila" style={{ gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+        <label className="campo" style={{ maxWidth: 120 }}>Año
+          <select value={anio} onChange={(e) => setAnio(Number(e.target.value))}>
+            {[0, 1, 2].map((k) => new Date().getFullYear() - 1 + k).map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+        </label>
+        <p className="muted" style={{ fontSize: 12, margin: 0, flex: 1 }}>
+          Cada semana empieza con los días del ciclo del grupo ({describirCiclo(grupo)}). Toca los días para cambiar una semana;
+          las cambiadas quedan marcadas y mandan sobre el ciclo. Para regresar una semana al ciclo, pulsa ↺.
+        </p>
+      </div>
+      {!semanas && !error && <div className="muted">Cargando…</div>}
+      {semanas && (
+        <div className="semanas-anio">
+          {semanas.map((s, i) => {
+            const cambiada = !igual(s.dias, s.ciclo)
+            return (
+              <div key={s.lunes} className={`semanas-fila semanas-prog${cambiada ? ' cambiada' : ''}${s.lunes === lunesHoy ? ' actual' : ''}`}>
+                <span className="semanas-num" title="Semana del año">{i + 1}</span>
+                <span className="semanas-rango">{fmt(s.lunes)} – {fmt(s.domingo)}</span>
+                {DIAS_SEMANA.map((d, k) => (
+                  <button key={d} type="button" className={`semanas-dia clic${s.dias.includes(k) ? ' on' : ''}`} onClick={() => cambiar(i, k)}>{d}</button>
+                ))}
+                <span className="semanas-acc">
+                  {cambiada && <button type="button" className="icon-btn plain" title="Regresar al ciclo" onClick={() => setSemanas(semanas.map((x, j) => (j === i ? { ...x, dias: [...x.ciclo] } : x)))}>↺</button>}
+                  {i < semanas.length - 1 && <button type="button" className="icon-btn plain" title="Copiar estos días a la semana siguiente" onClick={() => copiarSiguiente(i)}>⤵</button>}
+                </span>
+                <span className="semanas-n muted">{s.dias.length} d</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {aviso && <div className="alerta ok" style={{ marginTop: 10 }}>{aviso}</div>}
+      {error && <div className="alerta error" style={{ marginTop: 10 }}>{error}</div>}
     </Modal>
   )
 }

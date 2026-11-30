@@ -1,12 +1,15 @@
 """Catálogos administrables: turnos, grupos, festivos y tabla de antigüedad."""
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import horarios
-from ..models import ROL_PLANTA, Festivo, Grupo, GrupoJefe, HorarioEspecial, Subgrupo, SubgrupoJefe, ReglaAntiguedad, Sede, Turno, TurnoDia, Usuario
+from ..models import ROL_PLANTA, Festivo, Grupo, GrupoJefe, GrupoSemana, HorarioEspecial, Subgrupo, SubgrupoJefe, ReglaAntiguedad, Sede, Turno, TurnoDia, Usuario
 from ..schemas import (
     AsignarJefes, AsignarMiembros, FestivoIn, FestivoOut, GrupoIn, GrupoOut, ReglaIn, ReglaOut, SubgrupoIn, SubgrupoOut,
     TurnoIn, TurnoOut,
@@ -129,6 +132,84 @@ def editar_grupo(grupo_id: int, data: GrupoIn, db: Session = Depends(get_db), _=
         setattr(g, k, v)
     _commit(db)
     return _grupo_out(db, g)
+
+
+class SemanaIn(BaseModel):
+    lunes: date
+    dias: list[int] = Field(default_factory=list, max_length=7)
+
+
+class SemanasIn(BaseModel):
+    anio: int = Field(ge=2000, le=2100)
+    semanas: list[SemanaIn] = Field(max_length=60)
+
+
+def _semanas_del_anio(anio: int) -> list[date]:
+    """Lunes de cada semana cuyo lunes cae en el año."""
+    d = date(anio, 1, 1)
+    d += timedelta(days=(7 - d.weekday()) % 7)
+    res = []
+    while d.year == anio:
+        res.append(d)
+        d += timedelta(days=7)
+    return res
+
+
+def _ciclo_grupo(g: Grupo):
+    from .. import reglas
+    return reglas.Ciclo(tipo=g.tipo_ciclo, dias_semana=reglas.parse_dias_semana(g.dias_semana),
+                        dias_trabajo=g.dias_trabajo, dias_descanso=g.dias_descanso, fecha_inicio=g.fecha_inicio_ciclo,
+                        semanas=reglas.parse_patron_semanas(g.patron_semanas))
+
+
+@router.get("/grupos/{grupo_id}/semanas")
+def semanas_grupo(grupo_id: int, anio: int, db: Session = Depends(get_db), _=Depends(require_config),
+                  alc: Alcance = Depends(alcance)):
+    """Cada semana del año con sus días de trabajo: los del ciclo o los programados a mano."""
+    g = _de_sede(db.get(Grupo, grupo_id), alc, "Grupo")
+    ciclo = _ciclo_grupo(g)
+    prog = {s.lunes: s for s in g.semanas_programadas}
+    res = []
+    for lunes in _semanas_del_anio(anio):
+        del_ciclo = [i for i in range(7) if ciclo.es_laboral_ciclo(lunes + timedelta(days=i))]
+        p = prog.get(lunes)
+        res.append({"lunes": lunes.isoformat(), "domingo": (lunes + timedelta(days=6)).isoformat(),
+                    "dias": [int(x) for x in p.dias.split(",") if x] if p else del_ciclo,
+                    "ciclo": del_ciclo, "programada": p is not None})
+    return {"anio": anio, "semanas": res}
+
+
+@router.put("/grupos/{grupo_id}/semanas")
+def programar_semanas(grupo_id: int, data: SemanasIn, db: Session = Depends(get_db), admin: Usuario = Depends(require_config),
+                      alc: Alcance = Depends(alcance)):
+    """Guarda las semanas del año: las que quedan igual que el ciclo no se guardan (siguen al ciclo)."""
+    g = _de_sede(db.get(Grupo, grupo_id), alc, "Grupo")
+    if g.tipo_ciclo == "rotativo":
+        raise HTTPException(400, "Las semanas se programan en grupos con ciclo semanal o de semanas alternas.")
+    validos = set(_semanas_del_anio(data.anio))
+    ciclo = _ciclo_grupo(g)
+    prog = {s.lunes: s for s in g.semanas_programadas}
+    cambios = 0
+    for s in data.semanas:
+        if s.lunes not in validos:
+            raise HTTPException(422, f"{s.lunes} no es el lunes de una semana de {data.anio}.")
+        dias = sorted({d for d in s.dias if 0 <= d <= 6})
+        del_ciclo = [i for i in range(7) if ciclo.es_laboral_ciclo(s.lunes + timedelta(days=i))]
+        actual = prog.get(s.lunes)
+        if dias == del_ciclo:
+            if actual:
+                g.semanas_programadas.remove(actual)
+                cambios += 1
+        elif actual:
+            if actual.dias != ",".join(map(str, dias)):
+                actual.dias = ",".join(map(str, dias))
+                cambios += 1
+        else:
+            g.semanas_programadas.append(GrupoSemana(lunes=s.lunes, dias=",".join(map(str, dias))))
+            cambios += 1
+    auditar(db, "grupo_semanas_programadas", actor_id=admin.id, detalle=f"{g.nombre} · {data.anio} · {cambios} semana(s) cambiadas")
+    db.commit()
+    return semanas_grupo(grupo_id, data.anio, db, admin, alc)
 
 
 @router.delete("/grupos/{grupo_id}", status_code=204)

@@ -12,7 +12,7 @@ Vigencia:  los días de cada periodo se pueden disfrutar durante 18 meses desde 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Iterable
 
@@ -72,8 +72,17 @@ class Ciclo:
     dias_descanso: int = 4
     fecha_inicio: date | None = None
     semanas: tuple[tuple[int, ...], ...] = ()   # semanas alternas: días de cada semana, en orden
+    programadas: dict = field(default_factory=dict)  # {lunes: (días,)}: semanas programadas a mano (mandan)
 
     def es_laboral(self, d: date) -> bool:
+        if self.programadas:
+            dias = self.programadas.get(d - timedelta(days=d.weekday()))
+            if dias is not None:
+                return d.weekday() in dias
+        return self.es_laboral_ciclo(d)
+
+    def es_laboral_ciclo(self, d: date) -> bool:
+        """Según el ciclo, sin las semanas programadas a mano."""
         if self.tipo == "rotativo" and self.fecha_inicio and (self.dias_trabajo + self.dias_descanso) > 0:
             pos = (d - self.fecha_inicio).days % (self.dias_trabajo + self.dias_descanso)
             return pos < self.dias_trabajo

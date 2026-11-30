@@ -92,6 +92,7 @@ def ciclo_de(usuario: Usuario) -> reglas.Ciclo:
             tipo=g.tipo_ciclo,
             dias_semana=reglas.parse_dias_semana(g.dias_semana),
             semanas=reglas.parse_patron_semanas(g.patron_semanas),
+            programadas={s.lunes: reglas.parse_dias_semana(s.dias) if s.dias else () for s in g.semanas_programadas},
             dias_trabajo=g.dias_trabajo,
             dias_descanso=g.dias_descanso,
             fecha_inicio=g.fecha_inicio_ciclo,

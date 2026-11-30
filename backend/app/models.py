@@ -232,6 +232,19 @@ class HorarioEspecial(Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class GrupoSemana(Base):
+    """Días de trabajo de un grupo en una semana concreta (lunes a domingo), programados por GH.
+
+    Reemplazan a los del ciclo del grupo en esa semana; las semanas sin programar siguen el ciclo."""
+    __tablename__ = "grupos_semanas"
+    __table_args__ = (UniqueConstraint("grupo_id", "lunes", name="uq_grupo_semana"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grupo_id: Mapped[int] = mapped_column(ForeignKey("grupos.id", ondelete="CASCADE"), index=True)
+    lunes: Mapped[date] = mapped_column(Date)
+    dias: Mapped[str] = mapped_column(String(20), default="")   # "0,1,2,3" (0 = lunes); vacío = no trabaja
+
+
 class Grupo(Base):
     __tablename__ = "grupos"
     __table_args__ = (UniqueConstraint("sede_id", "nombre", name="uq_grupos_sede_nombre"),)
@@ -260,6 +273,9 @@ class Grupo(Base):
 
     miembros: Mapped[list["Usuario"]] = relationship(back_populates="grupo")
     sede: Mapped[Sede | None] = relationship()
+    # Semanas programadas a mano (reemplazan al ciclo en esa semana)
+    semanas_programadas: Mapped[list["GrupoSemana"]] = relationship(cascade="all, delete-orphan", lazy="selectin",
+                                                                    order_by="GrupoSemana.lunes")
     # Jefes del grupo: cualquiera de ellos ve a los integrantes en Mi equipo y aprueba sus solicitudes
     jefes: Mapped[list["Usuario"]] = relationship(secondary="grupos_jefes", order_by="Usuario.nombre", viewonly=True)
     subgrupos: Mapped[list["Subgrupo"]] = relationship(back_populates="grupo", order_by="Subgrupo.nombre",
