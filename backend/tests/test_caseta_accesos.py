@@ -178,3 +178,43 @@ def test_salida_definitiva_no_aparece_en_regresos():
     assert v["regresan"] == 0
     v = cas.post(f"/api/caseta/visitas/{v['id']}/salida", json={"persona_ids": [c], "definitiva": True}).json()
     assert not v["vigente"] and v["regresan"] == 0
+
+
+def test_intento_sin_permiso_no_se_guarda(monkeypatch):
+    from app.routers import caseta_accesos
+    cas = _caseta()
+    uid = _usuario("ana@empresa.com")
+    _sin_turno(uid)
+    monkeypatch.setattr(caseta_accesos, "decidir_acceso", lambda db, u, ahora, tipo: (None, False, "Llegó tarde sin permiso."))
+    r = cas.post("/api/caseta/accesos/empleado/revisar", json={"tipo": "entrada", "usuario_id": uid})
+    assert r.status_code == 200 and r.json()["con_permiso"] is False and r.json()["mensaje"] == "Llegó tarde sin permiso."
+    r = cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid})
+    assert r.status_code == 422 and "sin permiso" in r.json()["detail"]
+    with SessionLocal() as db:
+        assert db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == uid).count() == 0
+
+
+def test_retardo_autorizado_por_caseta_permite_el_ingreso_aunque_pase_el_tiempo():
+    from datetime import time
+
+    from app.models import Permiso, Turno
+    with SessionLocal() as db:
+        u = db.query(Usuario).filter(Usuario.email == "ana@empresa.com").one()
+        t = db.query(Turno).filter(Turno.sede_id == u.sede_id).first()
+        u.turno_id = t.id
+        db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == u.id).delete()
+        hoy = datetime.now().date()
+        p = Permiso(usuario_id=u.id, tipo="llegada_tarde", fecha=hoy, hora_inicio=time(8, 0), hora_fin=time(9, 0), horas=1,
+                    motivo="Acceso por retardo", estado="solicitado", registrado_por_id=u.id)
+        db.add(p)
+        db.commit()
+        tarde = datetime.combine(hoy, time(11, 0))
+        _, ok, texto = decidir_acceso(db, u, tarde, "entrada")
+        assert not ok and "esperando autorización" in texto
+        p.estado = "validado"
+        db.commit()
+        _, ok, texto = decidir_acceso(db, u, tarde, "entrada")
+        assert ok and "retardo autorizado" in texto
+        db.delete(p)
+        u.turno_id = None
+        db.commit()

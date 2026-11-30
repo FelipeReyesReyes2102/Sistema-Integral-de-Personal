@@ -10,60 +10,70 @@ import { avisarCambioAccesos } from './EnPlantaCaseta'
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
 const TIPOS = { proveedor: 'Proveedor', visita: 'Visita' }
 
-/** Ventana para reconocer a la persona (foto grande) y confirmar su ingreso o salida; luego muestra el resultado. */
+/** Ventana para reconocer a la persona (foto grande): revisa si su ingreso o salida procede y solo entonces se
+ *  registra. Un intento sin permiso no se guarda: si llegó tarde, se envía la solicitud de ingreso por retardo. */
 function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar }) {
-  const [res, setRes] = useState(null)
+  const [rev, setRev] = useState(null)   // revisión previa (no guarda nada)
+  const [res, setRes] = useState(null)   // registro hecho
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const verbo = tipo === 'entrada' ? 'Dar ingreso' : 'Registrar salida'
+  useEffect(() => {
+    api('/caseta/accesos/empleado/revisar', { method: 'POST', body: { tipo, usuario_id: persona.id } })
+      .then((r) => { setRev(r); if (!r.con_permiso) vibrar(false) })
+      .catch((e) => setError(e.message))
+  }, [persona.id, tipo])
 
   async function registrar() {
     setOcupado(true); setError('')
     try {
       const r = await api('/caseta/accesos/empleado', { method: 'POST', body: { tipo, usuario_id: persona.id } })
       setRes(r)
-      vibrar(r.con_permiso)
+      vibrar(true)
       onCambio()
     } catch (e) { setError(e.message); vibrar(false) } finally { setOcupado(false) }
   }
   async function deshacer() {
     try { await api(`/caseta/movimientos/${res.id}`, { method: 'DELETE' }); onCambio(); onCerrar() } catch (e) { setError(e.message) }
   }
-  const ok = res?.con_permiso
-  const titulo = res
-    ? (ok ? (tipo === 'entrada' ? 'INGRESO REGISTRADO' : 'SALIDA REGISTRADA') : `${tipo === 'entrada' ? 'INGRESO' : 'SALIDA'} SIN PERMISO`)
-    : `${verbo}`
+  const denegado = rev && !rev.con_permiso && !res
+  const esperando = denegado && /esperando autorización/.test(rev.mensaje)
+  const estado = res ? 'ok' : denegado ? 'no' : ''
+  const info = res || rev
   return (
-    <Modal titulo={res ? 'Resultado' : (tipo === 'entrada' ? 'Confirmar ingreso' : 'Confirmar salida')} onClose={onCerrar}
+    <Modal titulo={res ? 'Registrado' : (tipo === 'entrada' ? 'Confirmar ingreso' : 'Confirmar salida')} onClose={onCerrar}
       pie={res ? (
         <>
           {!res.repetido && <button className="btn" onClick={deshacer}><Undo2 size={15} /> Deshacer</button>}
-          {!ok && tipo === 'entrada' && <button className="btn" onClick={() => { onCerrar(); onSolicitar(persona) }}><Send size={15} /> Solicitar ingreso por retardo</button>}
           <button className="btn btn-primary" onClick={onCerrar}>Listo</button>
+        </>
+      ) : denegado ? (
+        <>
+          <button className="btn" onClick={onCerrar}>Cerrar</button>
+          {tipo === 'entrada' && !esperando && <button className="btn btn-primary" onClick={() => { onCerrar(); onSolicitar(persona) }}><Send size={15} /> Solicitar ingreso por retardo</button>}
         </>
       ) : (
         <>
           <button className="btn" onClick={onCerrar}>Cancelar</button>
-          <button className="btn btn-primary" onClick={registrar} disabled={ocupado}>
+          <button className="btn btn-primary" onClick={registrar} disabled={ocupado || !rev}>
             {tipo === 'entrada' ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />} {ocupado ? 'Registrando…' : verbo}
           </button>
         </>
       )}>
-      <div className={`confirmar-persona ${res ? (ok ? 'ok' : 'no') : ''}`}>
-        {res && <div className="escaneo-titulo">{ok ? <CheckCircle2 size={24} /> : <XCircle size={24} />} {titulo}</div>}
+      <div className={`confirmar-persona ${estado}`}>
+        {res && <div className="escaneo-titulo"><CheckCircle2 size={24} /> {tipo === 'entrada' ? 'INGRESO REGISTRADO' : 'SALIDA REGISTRADA'}</div>}
+        {denegado && <div className="escaneo-titulo"><XCircle size={24} /> {tipo === 'entrada' ? 'NO PUEDE INGRESAR' : 'NO PUEDE SALIR'}</div>}
         <Avatar usuario={{ id: persona.id, nombre: persona.nombre, tiene_foto: persona.tiene_foto }} tam={200} />
         <div className="confirmar-nombre">{persona.nombre}</div>
         {persona.entrada_hoy
           ? <div className="muted">Horario de hoy: {persona.entrada_hoy}–{persona.salida_hoy}</div>
           : <div className="muted">Sin turno asignado</div>}
-        {!res && <p className="muted" style={{ fontSize: 13, margin: '10px 0 0' }}>Compara la foto con la persona antes de {tipo === 'entrada' ? 'darle ingreso' : 'registrar su salida'}.</p>}
-        {res && (
-          <>
-            {res.permiso && <div style={{ fontSize: 14, marginTop: 6 }}><b>{res.permiso.tipo_nombre}</b> · {res.permiso.hora_inicio}–{res.permiso.hora_fin}</div>}
-            <p style={{ margin: '10px 0 0' }}>{res.mensaje || res.detalle}</p>
-            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Registrado a las {res.hora}{res.repetido ? ' (ya se había registrado hace un momento)' : ''}</div>
-          </>
-        )}
+        {info?.permiso && <div style={{ fontSize: 14, marginTop: 6 }}><b>{info.permiso.tipo_nombre}</b> · {info.permiso.hora_inicio}–{info.permiso.hora_fin}</div>}
+        {!rev && !error && <div className="muted" style={{ marginTop: 8 }}>Revisando…</div>}
+        {info && <p style={{ margin: '10px 0 0' }}>{info.mensaje || info.detalle}</p>}
+        {!res && rev?.con_permiso && <p className="muted" style={{ fontSize: 13, margin: '6px 0 0' }}>Compara la foto con la persona antes de {tipo === 'entrada' ? 'darle ingreso' : 'registrar su salida'}.</p>}
+        {denegado && <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>No se registró {tipo === 'entrada' ? 'su ingreso' : 'su salida'}.</p>}
+        {res && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Registrado a las {res.hora}{res.repetido ? ' (ya se había registrado hace un momento)' : ''}</div>}
         {error && <div className="alerta error" style={{ marginTop: 10, textAlign: 'left' }}><XCircle size={16} /> {error}</div>}
       </div>
     </Modal>

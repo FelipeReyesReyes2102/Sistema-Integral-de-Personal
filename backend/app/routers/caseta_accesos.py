@@ -97,19 +97,23 @@ def decidir_acceso(db: Session, u: Usuario, ahora_local: datetime, tipo: str):
     entradas = [p for p in permisos if not _es_salida(p) and p.id not in usados]
     if entradas:
         p = entradas[0]
+        if p.registrado_por_id:  # ingreso por retardo que caseta solicitó y el jefe (o GH) ya autorizó
+            return p, True, f"Ingreso por retardo autorizado (llegó a las {_hhmm(p.hora_fin)})."
         if ahora_local > dt(p.hora_fin) + tol("tol_llegada_despues"):
             return p, False, (f"Su llegada tarde estaba autorizada hasta las {_hhmm(p.hora_fin)}; llegó después. "
-                              "Solicita su ingreso por retardo; no se cuenta en planta hasta que se autorice.")
+                              "Solicita su ingreso por retardo.")
         return p, True, f"Llegada tarde autorizada (entrada a las {_hhmm(p.hora_fin)})."
+    espera = db.scalar(select(Permiso.id).where(Permiso.usuario_id == u.id, Permiso.tipo == TIPO_RETARDO,
+                                                Permiso.fecha == dia, Permiso.estado == SOLICITADO).limit(1))
+    if espera:
+        return None, False, "Su solicitud de ingreso por retardo está esperando autorización del jefe o de GH."
     if diurno and dt(h["entrada"]) + tol("tol_llegada_despues") < ahora_local < dt(h["salida"]):
         return None, False, (f"Llegó después de su hora de entrada ({_hhmm(h['entrada'])}) y no tiene permiso de "
-                             "llegada tarde. Solicita su ingreso por retardo; no se cuenta en planta hasta que se "
-                             "autorice.")
+                             "llegada tarde. Solicita su ingreso por retardo.")
     return None, True, "Ingreso registrado."
 
 
-@router.post("/accesos/empleado", status_code=201)
-def acceso_empleado(data: AccesoEmpleadoIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+def _persona_de(db: Session, user: Usuario, data: AccesoEmpleadoIn) -> Usuario:
     if data.codigo:
         uid = leer_qr(db, data.codigo)
         if uid is None:
@@ -121,15 +125,41 @@ def acceso_empleado(data: AccesoEmpleadoIn, db: Session = Depends(get_db), user:
     u = _empleado_visible(db, user, uid)
     if data.codigo and not qr_activo(u):
         raise HTTPException(422, QR_APAGADO)
+    return u
+
+
+def _revision(db: Session, u: Usuario, permiso, valido: bool, texto: str, tipo: str) -> dict:
+    p = permiso
+    from .. import tipos_permiso
+    return {"tipo": tipo, "con_permiso": valido, "mensaje": texto, "usuario_id": u.id,
+            "permiso": {"id": p.id, "tipo": p.tipo, "tipo_nombre": tipos_permiso.nombre(db, u.sede_id, p.tipo),
+                        "hora_inicio": _hhmm(p.hora_inicio), "hora_fin": _hhmm(p.hora_fin)} if p else None}
+
+
+@router.post("/accesos/empleado/revisar")
+def revisar_acceso(data: AccesoEmpleadoIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """Antes de registrar: si el ingreso o la salida procede (permiso y horario de hoy). No guarda nada."""
+    u = _persona_de(db, user, data)
+    permiso, valido, texto = decidir_acceso(db, u, _local(u.sede), data.tipo)
+    return _revision(db, u, permiso, valido, texto, data.tipo)
+
+
+@router.post("/accesos/empleado", status_code=201)
+def acceso_empleado(data: AccesoEmpleadoIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """Registra el ingreso o la salida solo si procede: los intentos sin permiso no se guardan (para entrar tarde
+    se envía la solicitud de ingreso por retardo y, ya autorizada, se registra su ingreso)."""
+    u = _persona_de(db, user, data)
     ahora_local = _local(u.sede)
     previo = db.scalar(select(MovimientoCaseta).where(
         MovimientoCaseta.clase == "persona", MovimientoCaseta.usuario_id == u.id).order_by(MovimientoCaseta.id.desc()))
-    if (previo and previo.tipo == data.tipo and previo.fecha == ahora_local.date()
+    if (previo and previo.tipo == data.tipo and previo.con_permiso and previo.fecha == ahora_local.date()
             and abs(datetime.combine(previo.fecha, previo.hora) - ahora_local) <= DOBLE_ESCANEO):
         return {**_fila_mov(db, previo), "mensaje": previo.detalle, "repetido": True}
     permiso, valido, texto = decidir_acceso(db, u, ahora_local, data.tipo)
+    if not valido:
+        raise HTTPException(422, texto)
     m = _guardar(db, user, sede_id=u.sede_id, clase="persona", tipo=data.tipo, usuario_id=u.id,
-                 permiso_id=permiso.id if permiso else None, con_permiso=valido, detalle=texto,
+                 permiso_id=permiso.id if permiso else None, con_permiso=True, detalle=texto,
                  fecha=ahora_local.date(), hora=ahora_local.time())
     return {**_fila_mov(db, m), "mensaje": texto, "repetido": False}
 
