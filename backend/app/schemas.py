@@ -92,8 +92,9 @@ class TurnoOut(TurnoIn, ORM):
 class GrupoIn(BaseModel):
     nombre: str
     descripcion: str | None = None
-    tipo_ciclo: Literal["semanal", "rotativo"] = "rotativo"
+    tipo_ciclo: Literal["semanal", "rotativo", "semanas"] = "rotativo"
     dias_semana: str = "0,1,2,3,4"
+    patron_semanas: str | None = Field(None, max_length=200)   # semanas: "0,1,2,3|1,2,3,4"
     dias_trabajo: int = Field(4, ge=1, le=30)
     dias_descanso: int = Field(4, ge=0, le=30)
     fecha_inicio_ciclo: date | None = None

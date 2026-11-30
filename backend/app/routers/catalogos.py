@@ -297,6 +297,14 @@ def _validar_grupo(data: GrupoIn):
         raise HTTPException(400, "Un ciclo rotativo requiere la fecha de inicio del ciclo")
     if data.tipo_ciclo == "semanal" and not data.dias_semana.strip():
         raise HTTPException(400, "Selecciona al menos un día de la semana")
+    if data.tipo_ciclo == "semanas":
+        from ..reglas import parse_patron_semanas
+        semanas = parse_patron_semanas(data.patron_semanas)
+        if not data.fecha_inicio_ciclo:
+            raise HTTPException(400, "Indica en qué semana empieza la semana 1 del ciclo")
+        if not 2 <= len(semanas) <= 8 or any(not s for s in semanas):
+            raise HTTPException(400, "Planea de 2 a 8 semanas y elige al menos un día en cada una")
+        data.patron_semanas = "|".join(",".join(str(d) for d in s) for s in semanas)
 
 
 # ---------------- Festivos ----------------

@@ -53,7 +53,7 @@ CAMPOS = {
     "modulo_consultas": "Módulo de servicio médico", "modulo_cumpleanos": "Cumpleaños en el calendario",
     "horas_dia": "Horas por día", "bloque_minimo": "Bloque mínimo (días)", "usa_ciclo_grupo": "Días hábiles por ciclo del grupo",
     "hora_entrada": "Entrada", "hora_salida": "Salida", "horas_jornada": "Horas por jornada", "descripcion": "Descripción",
-    "tipo_ciclo": "Tipo de ciclo", "dias_semana": "Días de trabajo", "dias_trabajo": "Días de trabajo (ciclo)",
+    "tipo_ciclo": "Tipo de ciclo", "patron_semanas": "Semanas planeadas", "dias_semana": "Días de trabajo", "dias_trabajo": "Días de trabajo (ciclo)",
     "dias_descanso": "Días de descanso (ciclo)", "fecha_inicio_ciclo": "Inicio del ciclo", "color": "Color",
     "en_rotacion": "Participa en la rotación", "rotacion_turno_inicial_id": "Turno del primer periodo", "turno_id": "Turno",
     "fecha": "Fecha", "aplica_a": "Aplica a", "fecha_inicio": "Fecha de inicio", "fecha_fin": "Fecha final",

@@ -8,10 +8,45 @@ import { DIAS_SEMANA, fmtFecha, hoyISO } from '../utils'
 
 const VACIO = {
   nombre: '', descripcion: '', tipo_ciclo: 'rotativo', dias_semana: '0,1,2,3,4', dias_trabajo: 4, dias_descanso: 4,
-  fecha_inicio_ciclo: hoyISO(), color: '#1976d2', activo: true,
+  fecha_inicio_ciclo: hoyISO(), color: '#1976d2', activo: true, patron_semanas: '0,1,2,3|1,2,3,4',
+}
+
+// Semanas alternas: "0,1,2,3|1,2,3,4" <-> [[0,1,2,3],[1,2,3,4]]
+const leerSemanas = (t) => (t || '').split('|').map((s) => s.split(',').filter((x) => x !== '').map(Number))
+const escribirSemanas = (ss) => ss.map((s) => [...s].sort((a, b) => a - b).join(',')).join('|')
+const lunesDe = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d }
+const fmtCorto = (d) => d.toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })
+
+/** Las próximas semanas con sus días de trabajo, para revisar el ciclo antes de guardarlo. */
+function VistaSemanas({ semanas, inicio }) {
+  if (!inicio || !semanas.length) return null
+  const base = lunesDe(inicio)
+  const hoy = lunesDe(hoyISO())
+  const n = semanas.length
+  const filas = Array.from({ length: Math.max(4, n * 2) }, (_, i) => {
+    const lunes = new Date(hoy); lunes.setDate(hoy.getDate() + i * 7)
+    const idx = ((Math.round((lunes - base) / 6048e5) % n) + n) % n
+    return { lunes, idx }
+  })
+  return (
+    <div className="full semanas-vista">
+      <span className="muted" style={{ fontSize: 12 }}>Próximas semanas:</span>
+      {filas.map(({ lunes, idx }) => (
+        <div key={lunes.toISOString()} className="semanas-fila">
+          <span className="semanas-fecha">{fmtCorto(lunes)}</span>
+          <span className="semanas-num">S{idx + 1}</span>
+          {DIAS_SEMANA.map((d, i) => <span key={d} className={`semanas-dia${semanas[idx].includes(i) ? ' on' : ''}`}>{d}</span>)}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function describirCiclo(g) {
+  if (g.tipo_ciclo === 'semanas') {
+    const ss = leerSemanas(g.patron_semanas)
+    return `Semanas alternas: ${ss.map((s, i) => `S${i + 1} ${s.map((d) => DIAS_SEMANA[d]).join(', ')}`).join(' · ')} (semana 1 desde ${fmtFecha(g.fecha_inicio_ciclo, false)})`
+  }
   if (g.tipo_ciclo === 'rotativo') {
     return `${g.dias_trabajo}x${g.dias_descanso} (trabaja ${g.dias_trabajo}, descansa ${g.dias_descanso}) desde ${fmtFecha(g.fecha_inicio_ciclo, false)}`
   }
@@ -78,6 +113,8 @@ export default function Grupos() {
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
   const diasSel = new Set((form?.dias_semana || '').split(',').filter(Boolean))
+  const semanas = leerSemanas(form?.patron_semanas || VACIO.patron_semanas)
+  const toggleDiaSemana = (w, i) => setForm({ ...form, patron_semanas: escribirSemanas(semanas.map((s, j) => (j !== w ? s : s.includes(i) ? s.filter((x) => x !== i) : [...s, i]))) })
   const toggleDia = (i) => {
     const s = new Set(diasSel)
     s.has(String(i)) ? s.delete(String(i)) : s.add(String(i))
@@ -150,9 +187,31 @@ export default function Grupos() {
               <select value={form.tipo_ciclo} onChange={set('tipo_ciclo')}>
                 <option value="rotativo">Rotativo (N días de trabajo x M de descanso)</option>
                 <option value="semanal">Semanal (días fijos)</option>
+                <option value="semanas">Semanas alternas (cada semana con sus días, p. ej. lun–jue y mar–vie)</option>
               </select>
             </label>
-            {form.tipo_ciclo === 'rotativo' ? (
+            {form.tipo_ciclo === 'semanas' ? (
+              <>
+                <label className="campo full">La semana 1 es la del
+                  <input type="date" value={form.fecha_inicio_ciclo || ''} onChange={set('fecha_inicio_ciclo')} />
+                  <span className="muted" style={{ fontSize: 11 }}>Elige cualquier día de esa semana; las semanas empiezan en lunes y el patrón se repite.</span>
+                </label>
+                {semanas.map((s, w) => (
+                  <div key={w} className="full semanas-editor">
+                    <b>Semana {w + 1}</b>
+                    {DIAS_SEMANA.map((d, i) => (
+                      <label key={d} className="checkbox"><input type="checkbox" checked={s.includes(i)} onChange={() => toggleDiaSemana(w, i)} /> {d}</label>
+                    ))}
+                    {semanas.length > 2 && <button type="button" className="icon-btn plain" title="Quitar semana"
+                      onClick={() => setForm({ ...form, patron_semanas: escribirSemanas(semanas.filter((_, j) => j !== w)) })}><Trash2 size={14} /></button>}
+                  </div>
+                ))}
+                {semanas.length < 8 && <div className="full"><button type="button" className="btn btn-sm"
+                  onClick={() => setForm({ ...form, patron_semanas: escribirSemanas([...semanas, [0, 1, 2, 3, 4]]) })}><Plus size={14} /> Agregar semana</button></div>}
+                <VistaSemanas semanas={semanas} inicio={form.fecha_inicio_ciclo} />
+                <div className="full muted" style={{ fontSize: 12 }}>Para que cuente en vacaciones y permisos, los integrantes deben tener una jornada con días hábiles «Según el ciclo del grupo» (Configuración → Jornadas).</div>
+              </>
+            ) : form.tipo_ciclo === 'rotativo' ? (
               <>
                 <label className="campo">Días de trabajo<input type="number" min={1} value={form.dias_trabajo} onChange={set('dias_trabajo')} /></label>
                 <label className="campo">Días de descanso<input type="number" min={0} value={form.dias_descanso} onChange={set('dias_descanso')} /></label>
