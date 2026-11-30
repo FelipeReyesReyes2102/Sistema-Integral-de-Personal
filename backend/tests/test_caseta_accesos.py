@@ -160,3 +160,21 @@ def test_sugerencias_de_a_quien_visitan():
     r = cas.get("/api/caseta/visitas/visitados", params={"q": "ana"})
     assert r.status_code == 200 and "Ana López" in r.json()
     assert "Área de Calidad" in cas.get("/api/caseta/visitas/visitados", params={"q": "calid"}).json()
+
+
+def test_salida_definitiva_no_aparece_en_regresos():
+    cas = _caseta()
+    v = cas.post("/api/caseta/visitas", json={"tipo": "proveedor", "empresa": "Impresoras del Norte", "motivo": "Mantenimiento",
+                                              "personas": ["Uno Prueba", "Dos Prueba", "Tres Prueba"]}).json()
+    a, b, c = [p["id"] for p in v["personas"]]
+    v = cas.post(f"/api/caseta/visitas/{v['id']}/salida", json={"persona_ids": [a], "definitiva": True}).json()
+    assert v["regresan"] == 0 and v["dentro"] == 2
+    v = cas.post(f"/api/caseta/visitas/{v['id']}/salida", json={"persona_ids": [b]}).json()
+    assert v["regresan"] == 1
+    # No puede regresar quien salió definitivamente
+    assert cas.post(f"/api/caseta/visitas/{v['id']}/entrada", json={"persona_ids": [a]}).status_code == 422
+    # Quien salió por un rato ya no regresa
+    v = cas.post(f"/api/caseta/visitas/{v['id']}/no-regresan", json={"persona_ids": [b]}).json()
+    assert v["regresan"] == 0
+    v = cas.post(f"/api/caseta/visitas/{v['id']}/salida", json={"persona_ids": [c], "definitiva": True}).json()
+    assert not v["vigente"] and v["regresan"] == 0

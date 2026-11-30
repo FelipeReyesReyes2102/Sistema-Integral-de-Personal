@@ -992,6 +992,8 @@ class VisitaPersona(Base):
     visita_id: Mapped[int] = mapped_column(ForeignKey("visitas_caseta.id", ondelete="CASCADE"), index=True)
     nombre: Mapped[str] = mapped_column(String(150))
     dentro: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Salida definitiva: ya no regresa (deja de aparecer en «Regresan a planta»)
+    definitiva: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     visita: Mapped[VisitaCaseta] = relationship(back_populates="personas")
 

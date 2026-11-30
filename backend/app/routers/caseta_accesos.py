@@ -155,6 +155,7 @@ class VisitaIn(BaseModel):
 class PersonasIn(BaseModel):
     persona_ids: list[int] = Field(default_factory=list, max_length=200)
     nuevos: list[str] = Field(default_factory=list, max_length=100)   # solo en entrada: se suman al grupo
+    definitiva: bool = False   # solo en salida: ya no regresan
 
     _limpiar = field_validator("nuevos")(lambda cls, v: _nombres(v))
 
@@ -168,7 +169,8 @@ def _fila_visita(db: Session, v: VisitaCaseta) -> dict:
         "fecha": primero.fecha.isoformat() if primero else None, "hora": _hhmm(primero.hora) if primero else None,
         "registrado_por": v.registrado_por.nombre if v.registrado_por else None, "vigente": v.cerrada is None,
         "dentro": sum(1 for p in v.personas if p.dentro), "total": len(v.personas),
-        "personas": [{"id": p.id, "nombre": p.nombre, "dentro": p.dentro,
+        "regresan": sum(1 for p in v.personas if not p.dentro and not p.definitiva),
+        "personas": [{"id": p.id, "nombre": p.nombre, "dentro": p.dentro, "definitiva": p.definitiva,
                       "ultimo": {"tipo": movs[p.id].tipo, "hora": _hhmm(movs[p.id].hora),
                                  "registrado_por": movs[p.id].registrado_por.nombre if movs[p.id].registrado_por else None}
                       if p.id in movs else None} for p in v.personas],
@@ -255,8 +257,25 @@ def salida_visita(vid: int, data: PersonasIn, db: Session = Depends(get_db), use
     if not elegidas:
         raise HTTPException(422, "Elige a las personas que salen.")
     _mover(db, user, v, elegidas, "salida")
+    for p in elegidas:
+        p.definitiva = data.definitiva
     auditar(db, f"caseta_{v.tipo}_salida", actor_id=user.id,
-            detalle=f"{v.empresa} · salen {len(elegidas)} · quedan {sum(1 for p in v.personas if p.dentro)}")
+            detalle=f"{v.empresa} · salen {len(elegidas)}{' (definitiva)' if data.definitiva else ''}"
+                    f" · quedan {sum(1 for p in v.personas if p.dentro)}")
+    db.commit()
+    return _fila_visita(db, v)
+
+
+@router.post("/visitas/{vid}/no-regresan")
+def no_regresan(vid: int, data: PersonasIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """Quienes salieron por un rato ya no van a regresar: su salida pasa a ser definitiva."""
+    v = _visita(db, user, vid)
+    elegidas = [p for p in v.personas if p.id in set(data.persona_ids) and not p.dentro and not p.definitiva]
+    if not elegidas:
+        raise HTTPException(422, "Elige a las personas que ya no regresan.")
+    for p in elegidas:
+        p.definitiva = True
+    auditar(db, f"caseta_{v.tipo}_salida_definitiva", actor_id=user.id, detalle=f"{v.empresa} · {len(elegidas)} ya no regresan")
     db.commit()
     return _fila_visita(db, v)
 
@@ -265,7 +284,7 @@ def salida_visita(vid: int, data: PersonasIn, db: Session = Depends(get_db), use
 def entrada_visita(vid: int, data: PersonasIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
     """Regresan personas que habían salido y/o se suman personas nuevas al mismo grupo."""
     v = _visita(db, user, vid)
-    regresan = [p for p in v.personas if p.id in set(data.persona_ids) and not p.dentro]
+    regresan = [p for p in v.personas if p.id in set(data.persona_ids) and not p.dentro and not p.definitiva]
     nuevas = [VisitaPersona(nombre=n, dentro=True) for n in data.nuevos]
     if not regresan and not nuevas:
         raise HTTPException(422, "Elige a las personas que regresan o escribe los nombres de las que se suman.")

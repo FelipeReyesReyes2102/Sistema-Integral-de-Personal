@@ -149,7 +149,7 @@ function NuevaVisita({ onListo, onClose }) {
 
 /** Ventana flotante de un grupo de proveedor o visita: elegir quiénes salen (o regresan). */
 function GrupoVisita({ v, modo, onListo, onClose }) {
-  const candidatos = v.personas.filter((p) => (modo === 'salida' ? p.dentro : !p.dentro))
+  const candidatos = v.personas.filter((p) => (modo === 'salida' ? p.dentro : !p.dentro && !p.definitiva))
   const [sel, setSel] = useState(() => new Set())
   const [nuevo, setNuevo] = useState('')
   const [error, setError] = useState('')
@@ -157,16 +157,19 @@ function GrupoVisita({ v, modo, onListo, onClose }) {
   const alternar = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const todos = candidatos.length > 0 && candidatos.every((p) => sel.has(p.id))
 
-  async function enviar() {
-    const nuevos = modo === 'entrada' && nuevo.trim() ? [nuevo.trim()] : []
+  // accion: 'salida' (regresan después), 'definitiva' (ya no regresan), 'entrada' o 'no-regresan'
+  async function enviar(accion) {
+    const nuevos = accion === 'entrada' && nuevo.trim() ? [nuevo.trim()] : []
+    const ruta = accion === 'definitiva' ? 'salida' : accion
     setOcupado(true); setError('')
     try {
-      const r = await api(`/caseta/visitas/${v.id}/${modo}`, { method: 'POST', body: { persona_ids: [...sel], nuevos } })
+      const r = await api(`/caseta/visitas/${v.id}/${ruta}`, { method: 'POST', body: { persona_ids: [...sel], nuevos, definitiva: accion === 'definitiva' } })
       vibrar(true)
       const n = sel.size + nuevos.length
-      onListo(modo === 'salida'
-        ? `${v.empresa}: salen ${n} persona${n === 1 ? '' : 's'}${r.dentro ? ` · quedan ${r.dentro} dentro` : ' · ya no queda nadie dentro'}.`
-        : `${v.empresa}: ingresan ${n} persona${n === 1 ? '' : 's'}.`)
+      const pl = n === 1 ? '' : 's'
+      onListo(accion === 'entrada' ? `${v.empresa}: ingresan ${n} persona${pl}.`
+        : accion === 'no-regresan' ? `${v.empresa}: ${n} persona${pl} ya no regresa${n === 1 ? '' : 'n'}.`
+          : `${v.empresa}: salen ${n} persona${pl}${accion === 'definitiva' ? ' (salida definitiva)' : ''}${r.dentro ? ` · quedan ${r.dentro} dentro` : ' · ya no queda nadie dentro'}.`)
     } catch (e) { setError(e.message); vibrar(false) } finally { setOcupado(false) }
   }
   const n = sel.size + (modo === 'entrada' && nuevo.trim() ? 1 : 0)
@@ -174,9 +177,21 @@ function GrupoVisita({ v, modo, onListo, onClose }) {
     <Modal titulo={`${modo === 'salida' ? 'Salida' : 'Regreso'} · ${v.empresa}`} onClose={onClose}
       pie={<>
         <button className="btn" onClick={onClose}>Cancelar</button>
-        <button className="btn btn-primary" onClick={enviar} disabled={ocupado || !n}>
-          {modo === 'salida' ? <ArrowUpRight size={16} /> : <ArrowDownLeft size={16} />} {modo === 'salida' ? 'Registrar salida' : 'Dar ingreso'}{n ? ` (${n})` : ''}
-        </button>
+        {modo === 'salida' ? (
+          <>
+            <button className="btn" onClick={() => enviar('salida')} disabled={ocupado || !n} title="Salen por un rato y van a regresar">
+              <ArrowUpRight size={16} /> Salida temporal{n ? ` (${n})` : ''}</button>
+            <button className="btn btn-primary" onClick={() => enviar('definitiva')} disabled={ocupado || !n} title="Ya no regresan">
+              <ArrowUpRight size={16} /> Salida definitiva{n ? ` (${n})` : ''}</button>
+          </>
+        ) : (
+          <>
+            <button className="btn" onClick={() => enviar('no-regresan')} disabled={ocupado || !sel.size} title="Ya no van a regresar: dejan de aparecer aquí">
+              Ya no regresan{sel.size ? ` (${sel.size})` : ''}</button>
+            <button className="btn btn-primary" onClick={() => enviar('entrada')} disabled={ocupado || !n}>
+              <ArrowDownLeft size={16} /> Dar ingreso{n ? ` (${n})` : ''}</button>
+          </>
+        )}
       </>}>
       <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
         <span className={`pill ${v.tipo === 'proveedor' ? 'solicitado' : 'consulta'}`}>{TIPOS[v.tipo]}</span>
@@ -198,6 +213,9 @@ function GrupoVisita({ v, modo, onListo, onClose }) {
         </label>
       ))}
       {!candidatos.length && <div className="muted" style={{ padding: 6 }}>{modo === 'salida' ? 'No queda nadie dentro.' : 'No hay personas fuera.'}</div>}
+      {modo === 'salida' && (
+        <div className="muted" style={{ fontSize: 12, marginTop: 8 }}><b>Temporal:</b> salen un rato y aparecerán en «Regresan». <b>Definitiva:</b> ya no regresan.</div>
+      )}
       {modo === 'salida' && v.personas.some((p) => !p.dentro) && (
         <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>Ya fuera: {v.personas.filter((p) => !p.dentro).map((p) => p.nombre).join(', ')}</div>
       )}
@@ -217,7 +235,7 @@ function ListaVisitas({ grupos, modo, onElegir }) {
         <div key={v.id} className="caseta-item compacto">
           <Building2 size={20} />
           <span style={{ flex: 1, minWidth: 0 }}><b>{v.empresa}</b>
-            <span className="muted" style={{ fontSize: 12 }}> · {modo === 'salida' ? `${v.dentro} de ${v.total} dentro` : `${v.total - v.dentro} fuera`} · desde {v.hora}</span></span>
+            <span className="muted" style={{ fontSize: 12 }}> · {modo === 'salida' ? `${v.dentro} de ${v.total} dentro` : `${v.regresan} fuera`} · desde {v.hora}</span></span>
           <button className="btn btn-sm btn-primary" onClick={() => onElegir(v)}>
             {modo === 'salida' ? <><ArrowUpRight size={14} /> Salida</> : <><ArrowDownLeft size={14} /> Regresan</>}
           </button>
@@ -232,7 +250,7 @@ function Visitas({ modo, lista, onCambio }) {
   const [nueva, setNueva] = useState(false)
   const [grupo, setGrupo] = useState(null)
   const [aviso, setAviso] = useState('')
-  const grupos = modo === 'salida' ? lista.filter((v) => v.vigente && v.dentro > 0) : lista.filter((v) => v.personas.some((p) => !p.dentro))
+  const grupos = modo === 'salida' ? lista.filter((v) => v.vigente && v.dentro > 0) : lista.filter((v) => v.regresan > 0)
   useEffect(() => { setAviso('') }, [modo])
   const listo = (t) => { setNueva(false); setGrupo(null); setAviso(t); onCambio() }
   return (
