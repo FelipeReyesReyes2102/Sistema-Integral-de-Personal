@@ -1049,3 +1049,25 @@ class MovimientoVisita(Base):
     creado: Mapped[datetime] = mapped_column(DateTime)
 
     registrado_por: Mapped[Usuario | None] = relationship(foreign_keys=[registrado_por_id])
+
+
+class ClaveApi(Base):
+    """Clave para que otra aplicación consulte la API externa de solo lectura (empleados, saldos y celebraciones).
+
+    Solo se guarda el SHA-256 de la clave: el valor completo se muestra una sola vez al crearla.
+    Si tiene sede, solo ve el personal de esa sede.
+    """
+    __tablename__ = "claves_api"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(100))
+    prefijo: Mapped[str] = mapped_column(String(16))
+    huella: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    sede_id: Mapped[int | None] = mapped_column(ForeignKey("sedes.id", ondelete="CASCADE"))
+    activa: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    creada: Mapped[datetime] = mapped_column(DateTime)
+    creada_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    ultimo_uso: Mapped[datetime | None] = mapped_column(DateTime)
+    revocada: Mapped[datetime | None] = mapped_column(DateTime)
+
+    sede: Mapped["Sede | None"] = relationship()

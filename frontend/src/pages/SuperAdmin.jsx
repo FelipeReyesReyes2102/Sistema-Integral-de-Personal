@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Building2, Image, KeyRound, MapPin, MessageSquareMore, Share2, ShieldCheck } from 'lucide-react'
+import { Building2, Image, KeyRound, MapPin, MessageSquareMore, Plug, Share2, ShieldCheck } from 'lucide-react'
 import { api, sedeActiva } from '../api'
 import ConfigAprobacionFlujo from '../components/ConfigAprobacionFlujo'
+import ConfigClavesApi from '../components/ConfigClavesApi'
 import ConfigFotos from '../components/ConfigFotos'
 import ConfigMicrosoft from '../components/ConfigMicrosoft'
 import ConfigSedes from '../components/ConfigSedes'
@@ -14,6 +15,7 @@ const SECCIONES = [
   ['fotos', 'Fotos en SharePoint', Image],
   ['teams', 'Aprobación en Teams', MessageSquareMore],
   ['sharepoint', 'Listas de SharePoint', Share2],
+  ['api', 'API para otras aplicaciones', Plug],
 ]
 
 /** Configuración que solo puede cambiar el super administrador: global y las integraciones de cada sede. */
@@ -47,6 +49,7 @@ export default function SuperAdmin() {
         {seccion === 'sedes' && <ConfigSedes />}
         {seccion === 'microsoft' && <ConfigMicrosoft />}
         {seccion === 'fotos' && <ConfigFotos />}
+        {seccion === 'api' && <ConfigClavesApi />}
         {porSede && (
           <div className="card sa-sede">
             <h3 className="fila" style={{ gap: 8, margin: 0 }}><MapPin size={18} /> Sede a configurar</h3>
