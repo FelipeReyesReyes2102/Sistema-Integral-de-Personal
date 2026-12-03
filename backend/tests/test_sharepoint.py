@@ -137,7 +137,7 @@ def test_envio_y_actualizacion(graph):
     with SessionLocal() as db:
         datos = sharepoint.datos_registro("vacaciones", db.get(SolicitudVacaciones, sol["id"]))
     assert datos["fecha_ingreso"] and datos["dias_periodo"] > 0 and datos["saldo_periodo"] is not None
-    assert item["Estatus"] == "Pendiente" and item["FechaInicio"] == f"{lunes}T06:00:00Z"  # medianoche en México
+    assert item["Estatus"] == "Pendiente" and item["FechaInicio"] == f"{lunes}T12:00:00Z"  # mediodía UTC: mismo día en cualquier zona
 
     # Validar actualiza el mismo elemento
     adm.post(f"/api/vacaciones/{sol['id']}/validar")
