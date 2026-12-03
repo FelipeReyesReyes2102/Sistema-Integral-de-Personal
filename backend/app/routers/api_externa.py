@@ -7,6 +7,8 @@
   año, igual que el calendario) y su aniversario en la empresa. Si la sede tiene apagado el módulo de cumpleaños, no se
   envía el cumpleaños.
 - No devuelve datos de contacto, dirección, teléfonos, fotos ni contraseñas.
+- Estatus actual de las solicitudes de vacaciones y permisos (/solicitudes) y sus cambios en orden (/eventos, con
+  cursor `despues_de`) para que la otra aplicación notifique. Los borradores y las consultas médicas no se publican.
 """
 import hashlib
 import hmac
@@ -19,8 +21,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from .. import flujos, tipos_permiso
 from ..database import get_db
-from ..models import ROL_CASETA, ClaveApi, Sede, Usuario
+from ..models import (
+    BORRADOR, CANCELADO, PERMISO_CONSULTA_MEDICA, RECHAZADO, ROL_CASETA, SOLICITADO, VALIDADO, ClaveApi,
+    EventoSolicitud, Permiso, Sede, SolicitudVacaciones, Usuario,
+)
 from ..security import ahora, auditar, require_superadmin
 from ..services import saldo_periodo, sincronizar_periodos
 
@@ -235,3 +241,153 @@ def revocar_clave(clave_id: int, request: Request, db: Session = Depends(get_db)
         auditar(db, "clave_api_revocada", actor_id=admin.id, detalle=f"{c.nombre} ({c.prefijo}…)", request=request)
         db.commit()
     return _clave_out(c)
+
+
+# ---------------- Solicitudes y sus estatus ----------------
+MODELOS = {"vacaciones": SolicitudVacaciones, "permiso": Permiso}
+
+
+def _iso(v):
+    return v.isoformat() if v else None
+
+
+def _persona(u: Usuario | None) -> dict | None:
+    return {"numero_empleado": u.numero_empleado, "nombre": u.nombre, "email": u.email} if u else None
+
+
+def _quien(paso) -> str:
+    return paso.usuario.nombre if paso.aprobador == "usuario" and paso.usuario else paso.etiqueta
+
+
+def _etapa(tipo: str, s) -> tuple[str, str]:
+    """(clave, texto) de en qué va la solicitud."""
+    if s.estado == SOLICITADO:
+        if tipo == "permiso" and s.pasos:
+            paso = flujos.actual(s)
+            if paso is not None:
+                return "pendiente_paso", f"Pendiente de aprobación: {_quien(paso)}"
+        if s.aprobado_jefe_id:
+            return "pendiente_gh", "Aprobada por el jefe, pendiente de validación de GH"
+        return "pendiente_jefe", "Pendiente de aprobación del jefe"
+    return {BORRADOR: ("borrador", "Borrador (no enviada)"), VALIDADO: ("aprobada", "Aprobada"),
+            RECHAZADO: ("rechazada", "Rechazada"), CANCELADO: ("cancelada", "Cancelada")}.get(s.estado, (s.estado, s.estado))
+
+
+def _solicitud(db: Session, tipo: str, s) -> dict:
+    u = s.usuario
+    etapa, texto = _etapa(tipo, s)
+    d = {
+        "tipo": tipo, "id": s.id, "empleado": _persona(u), "sede": u.sede.nombre if u and u.sede else None,
+        "estado": s.estado, "etapa": etapa, "etapa_texto": texto,
+        "aprobador": s.aprobador.nombre if s.aprobador else None,
+        "aprobada_por_jefe": s.aprobado_jefe.nombre if s.aprobado_jefe else None,
+        "fecha_aprobada_jefe": _iso(s.fecha_aprobado_jefe),
+        "revisada_por": s.revisado_por.nombre if s.revisado_por else None,
+        "fecha_revision": _iso(s.fecha_revision),
+        "motivo_rechazo": s.motivo_rechazo if s.estado == RECHAZADO else None,
+        "creada": _iso(s.creado),
+    }
+    if tipo == "vacaciones":
+        d.update(fecha_inicio=_iso(s.fecha_inicio), fecha_fin=_iso(s.fecha_fin), dias_habiles=s.dias_habiles,
+                 horas=s.horas, por_horas=s.por_horas)
+    else:
+        d.update(tipo_permiso=s.tipo, tipo_permiso_nombre=tipos_permiso.nombre(db, u.sede_id if u else None, s.tipo),
+                 fecha_inicio=_iso(s.fecha), fecha_fin=_iso(s.fecha_fin or s.fecha),
+                 hora_inicio=s.hora_inicio.strftime("%H:%M") if s.hora_inicio else None,
+                 hora_fin=s.hora_fin.strftime("%H:%M") if s.hora_fin else None, horas=s.horas,
+                 pasos=[{"orden": p.orden, "aprobador": _quien(p), "estado": p.estado,
+                         "decidido_por": p.decidido_por.nombre if p.decidido_por else None, "fecha": _iso(p.fecha)}
+                        for p in s.pasos])
+    return d
+
+
+def _consulta_solicitudes(clave: ClaveApi, tipo: str, sede_id, estado, numero_empleado, desde, hasta, incluir_borradores):
+    M = MODELOS[tipo]
+    q = select(M).join(Usuario, Usuario.id == M.usuario_id)
+    if tipo == "permiso":
+        q = q.where(M.tipo != PERMISO_CONSULTA_MEDICA)
+    if clave.sede_id and sede_id and sede_id != clave.sede_id:
+        raise HTTPException(403, "Esta clave solo puede consultar su propia sede.")
+    if clave.sede_id or sede_id:
+        q = q.where(Usuario.sede_id == (clave.sede_id or sede_id))
+    if estado:
+        q = q.where(M.estado == estado)
+    elif not incluir_borradores:
+        q = q.where(M.estado != BORRADOR)
+    if numero_empleado:
+        q = q.where(Usuario.numero_empleado == numero_empleado.strip())
+    inicio = M.fecha_inicio if tipo == "vacaciones" else M.fecha
+    fin = M.fecha_fin if tipo == "vacaciones" else func.coalesce(M.fecha_fin, M.fecha)
+    if desde:
+        q = q.where(fin >= desde)
+    if hasta:
+        q = q.where(inicio <= hasta)
+    return q
+
+
+@router.get("/api/externa/v1/solicitudes")
+def solicitudes(
+    tipo: str | None = Query(None, pattern="^(vacaciones|permiso)$"),
+    estado: str | None = Query(None, pattern="^(borrador|solicitado|validado|rechazado|cancelado)$"),
+    numero_empleado: str | None = Query(None, max_length=30),
+    desde: date | None = Query(None, description="Solicitudes cuyas fechas terminan en o después de este día"),
+    hasta: date | None = Query(None, description="Solicitudes cuyas fechas empiezan en o antes de este día"),
+    sede_id: int | None = None, incluir_borradores: bool = False,
+    pagina: int = Query(1, ge=1), por_pagina: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db), clave: ClaveApi = Depends(clave_api),
+):
+    """Solicitudes de vacaciones y permisos con su estatus actual (las más recientes primero)."""
+    filas = []
+    for t in ([tipo] if tipo else list(MODELOS)):
+        q = _consulta_solicitudes(clave, t, sede_id, estado, numero_empleado, desde, hasta, incluir_borradores)
+        filas += [(t, s) for s in db.scalars(q)]
+    filas.sort(key=lambda x: (x[1].creado, x[1].id), reverse=True)
+    parte = filas[(pagina - 1) * por_pagina: pagina * por_pagina]
+    return {"total": len(filas), "pagina": pagina, "por_pagina": por_pagina,
+            "solicitudes": [_solicitud(db, t, s) for t, s in parte]}
+
+
+@router.get("/api/externa/v1/solicitudes/{tipo}/{solicitud_id}")
+def solicitud(tipo: str, solicitud_id: int, db: Session = Depends(get_db), clave: ClaveApi = Depends(clave_api)):
+    """Estatus actual de una solicitud (tipo: vacaciones o permiso)."""
+    M = MODELOS.get(tipo)
+    s = db.get(M, solicitud_id) if M else None
+    if (not s or (clave.sede_id and (s.usuario is None or s.usuario.sede_id != clave.sede_id))
+            or (tipo == "permiso" and s.tipo == PERMISO_CONSULTA_MEDICA)):
+        raise HTTPException(404, "No existe la solicitud.")
+    return _solicitud(db, tipo, s)
+
+
+@router.get("/api/externa/v1/eventos")
+def eventos(
+    despues_de: int = Query(0, ge=0, description="Último id de evento que ya procesaste (0 = desde el principio)"),
+    limite: int = Query(100, ge=1, le=500),
+    tipo: str | None = Query(None, pattern="^(vacaciones|permiso)$"),
+    db: Session = Depends(get_db), clave: ClaveApi = Depends(clave_api),
+):
+    """Cambios de estatus en orden, para notificar. Guarda `ultimo_id` y vuelve a llamar con `despues_de=ultimo_id`."""
+    q = select(EventoSolicitud).where(EventoSolicitud.id > despues_de)
+    if clave.sede_id:
+        q = q.where(EventoSolicitud.sede_id == clave.sede_id)
+    if tipo:
+        q = q.where(EventoSolicitud.tipo == tipo)
+    filas = db.scalars(q.order_by(EventoSolicitud.id).limit(limite + 1)).all()
+    hay_mas = len(filas) > limite
+    filas = filas[:limite]
+    ids_u = {e.usuario_id for e in filas if e.usuario_id}
+    usuarios = {u.id: u for u in db.scalars(select(Usuario).where(Usuario.id.in_(ids_u)))} if ids_u else {}
+    actuales = {}
+    for t, M in MODELOS.items():
+        ids = {e.solicitud_id for e in filas if e.tipo == t}
+        if ids:
+            actuales |= {(t, s.id): s for s in db.scalars(select(M).where(M.id.in_(ids)))}
+    res = []
+    for e in filas:
+        s = actuales.get((e.tipo, e.solicitud_id))
+        res.append({
+            "id": e.id, "fecha": e.fecha.isoformat() + "Z", "tipo": e.tipo, "solicitud_id": e.solicitud_id,
+            "evento": e.evento, "estado": e.estado, "estado_anterior": e.estado_anterior, "detalle": e.detalle,
+            "empleado": _persona(usuarios.get(e.usuario_id)),
+            "solicitud": _solicitud(db, e.tipo, s) if s is not None else None,
+        })
+    return {"eventos": res, "ultimo_id": filas[-1].id if filas else despues_de, "hay_mas": hay_mas}

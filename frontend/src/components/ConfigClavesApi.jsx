@@ -35,7 +35,7 @@ export default function ConfigClavesApi() {
       <h3 className="fila" style={{ gap: 8, marginBottom: 6 }}><Plug size={18} /> API para otras aplicaciones</h3>
       <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
         Permite que otra aplicación de O-tek consulte, <b>solo en lectura</b>, a los empleados con sus días de vacaciones,
-        su cumpleaños (solo día y mes) y su aniversario en la empresa. No entrega teléfonos, direcciones, contactos ni fotos.
+        su cumpleaños (solo día y mes), su aniversario en la empresa y el estatus de sus solicitudes de vacaciones y permisos. No entrega teléfonos, direcciones, contactos ni fotos.
         Cada aplicación debe tener su propia clave; si una clave se filtra, revócala y crea otra.
       </p>
 
@@ -94,6 +94,9 @@ export default function ConfigClavesApi() {
         <li><code>GET {base}/empleados</code> — filtros: <code>sede_id</code>, <code>q</code>, <code>incluir_inactivos</code>, <code>vacaciones=false</code>, <code>pagina</code>, <code>por_pagina</code> (máx. 500)</li>
         <li><code>GET {base}/empleados/&lt;número de empleado&gt;</code></li>
         <li><code>GET {base}/celebraciones?desde=AAAA-MM-DD&amp;hasta=AAAA-MM-DD</code> — <code>tipo=cumpleanos|aniversario</code>, <code>sede_id</code></li>
+        <li><code>GET {base}/solicitudes</code> — estatus actual de vacaciones y permisos; filtros: <code>tipo</code>, <code>estado</code>, <code>numero_empleado</code>, <code>desde</code>, <code>hasta</code></li>
+        <li><code>GET {base}/solicitudes/&lt;vacaciones|permiso&gt;/&lt;id&gt;</code></li>
+        <li><code>GET {base}/eventos?despues_de=&lt;último id&gt;</code> — cambios de estatus en orden, para notificar (guarda <code>ultimo_id</code> y vuelve a pedir desde ahí)</li>
       </ul>
     </div>
   )

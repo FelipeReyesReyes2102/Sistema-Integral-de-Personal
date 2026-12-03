@@ -1071,3 +1071,23 @@ class ClaveApi(Base):
     revocada: Mapped[datetime | None] = mapped_column(DateTime)
 
     sede: Mapped["Sede | None"] = relationship()
+
+
+class EventoSolicitud(Base):
+    """Cambio de estatus de una solicitud (vacaciones o permiso) para la API externa.
+
+    Su id es creciente: otra aplicación guarda el último que leyó y pide los posteriores para notificar sin perder
+    ninguno. Se guarda aunque la solicitud se elimine después.
+    """
+    __tablename__ = "eventos_solicitud"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fecha: Mapped[datetime] = mapped_column(DateTime, index=True)
+    tipo: Mapped[str] = mapped_column(String(20))            # vacaciones | permiso
+    solicitud_id: Mapped[int] = mapped_column(Integer)
+    usuario_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    sede_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    evento: Mapped[str] = mapped_column(String(30))
+    estado: Mapped[str | None] = mapped_column(String(20))
+    estado_anterior: Mapped[str | None] = mapped_column(String(20))
+    detalle: Mapped[str | None] = mapped_column(String(300))

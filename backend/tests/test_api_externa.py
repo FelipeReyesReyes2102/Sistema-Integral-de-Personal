@@ -123,3 +123,61 @@ def test_clave_limitada_a_una_sede_y_celebraciones():
         db.query(Usuario).filter(Usuario.numero_empleado.in_(["API-1", "API-2"])).delete()
         db.query(ClaveApi).filter(ClaveApi.sede_id == sid).delete()
         db.commit()
+
+
+def test_estatus_de_solicitudes_y_eventos():
+    from tests.test_api import FIRMA
+    crear_super()
+    root = entrar("root@empresa.com", "Root12345")
+    admin, maria = login("admin@empresa.com", "Admin123"), login("maria@empresa.com", "Cambiar123")
+    ext = _externo(root.post("/api/claves-api", json={"nombre": "Notificaciones"}).json()["clave"])
+    inicio = ext.get(f"{URL}/eventos", params={"despues_de": 10**9}).json()
+    assert inicio["eventos"] == [] and inicio["ultimo_id"] == 10**9
+    with SessionLocal() as db:
+        from app.models import EventoSolicitud
+        ultimo = db.query(EventoSolicitud.id).order_by(EventoSolicitud.id.desc()).limit(1).scalar() or 0
+
+    # Un borrador no genera evento ni aparece por omisión
+    r = maria.post("/api/permisos", json={
+        "tipo": "salida_intermedia", "fecha": str(date.today()), "hora_inicio": "12:00", "hora_fin": "13:00",
+        "motivo": "Trámite", "tipo_nomina": "con_goce", "firma": FIRMA, "enviar": False})
+    assert r.status_code == 201, r.text
+    pid = r.json()["id"]
+    assert ext.get(f"{URL}/eventos", params={"despues_de": ultimo}).json()["eventos"] == []
+    assert ext.get(f"{URL}/solicitudes/permiso/{pid}").json()["etapa"] == "borrador"
+    assert pid not in [s["id"] for s in ext.get(f"{URL}/solicitudes", params={"tipo": "permiso", "por_pagina": 500}).json()["solicitudes"]]
+
+    # Enviada -> evento «enviada», pendiente de aprobación
+    assert maria.post(f"/api/permisos/{pid}/enviar", json={"firma": FIRMA}).status_code == 200
+    ev = ext.get(f"{URL}/eventos", params={"despues_de": ultimo}).json()
+    assert [(e["solicitud_id"], e["evento"]) for e in ev["eventos"]] == [(pid, "enviada")], ev
+    e = ev["eventos"][0]
+    assert e["empleado"]["numero_empleado"] and e["empleado"]["nombre"] and e["solicitud"]["estado"] == "solicitado"
+    assert e["solicitud"]["etapa"].startswith("pendiente") and e["solicitud"]["tipo_permiso_nombre"]
+    cursor = ev["ultimo_id"]
+
+    # Rechazada -> evento con el motivo; la consulta por id da el estatus actual
+    assert admin.post(f"/api/permisos/{pid}/rechazar", json={"motivo": "Cierre de mes"}).status_code == 200
+    ev = ext.get(f"{URL}/eventos", params={"despues_de": cursor}).json()["eventos"]
+    assert [(x["evento"], x["estado"], x["estado_anterior"], x["detalle"]) for x in ev] == \
+        [("rechazada", "rechazado", "solicitado", "Cierre de mes")]
+    s = ext.get(f"{URL}/solicitudes/permiso/{pid}").json()
+    assert s["etapa"] == "rechazada" and s["motivo_rechazo"] == "Cierre de mes" and s["revisada_por"]
+    lista = ext.get(f"{URL}/solicitudes", params={"numero_empleado": s["empleado"]["numero_empleado"], "estado": "rechazado"}).json()
+    assert pid in [x["id"] for x in lista["solicitudes"] if x["tipo"] == "permiso"]
+    assert ext.get(f"{URL}/solicitudes/otro/1").status_code == 404
+    assert ext.get(f"{URL}/solicitudes/permiso/999999").status_code == 404
+
+    # Paginación del cursor
+    pag = ext.get(f"{URL}/eventos", params={"despues_de": ultimo, "limite": 1}).json()
+    assert len(pag["eventos"]) == 1 and pag["hay_mas"] is True
+
+    # Una clave de otra sede no ve estas solicitudes ni sus eventos
+    with SessionLocal() as db:
+        s2 = db.query(Sede).filter(Sede.nombre == "Sede API externa").first() or Sede(nombre="Sede API externa", zona_horaria="America/Mexico_City")
+        db.add(s2)
+        db.commit()
+        sid2 = s2.id
+    otra = _externo(root.post("/api/claves-api", json={"nombre": "Otra sede", "sede_id": sid2}).json()["clave"])
+    assert otra.get(f"{URL}/eventos", params={"despues_de": ultimo}).json()["eventos"] == []
+    assert otra.get(f"{URL}/solicitudes/permiso/{pid}").status_code == 404
