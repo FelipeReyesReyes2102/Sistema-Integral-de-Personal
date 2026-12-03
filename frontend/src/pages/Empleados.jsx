@@ -162,8 +162,11 @@ export default function Empleados() {
                   <button className="icon-btn" title="Vacaciones y permisos" onClick={() => navigate(`/empleados/${u.id}/vacaciones`)}><CalendarDays size={16} /></button>{' '}
                   <button className="icon-btn" title="Saldos y ajustes" onClick={() => setSaldos(u)}><Scale size={16} /></button>{' '}
                   {u.activo && qrSede && <><button className="icon-btn" title="QR para caseta (gafete)" onClick={() => setQr(u)}><QrCode size={16} /></button>{' '}</>}
-                  {(soySuper || u.rol !== 'superadmin') && u.activo && (
+                  {u.activo && conPassword(u) && (
                     <><button className="icon-btn" title="Restablecer contraseña (temporal de 6 dígitos)" onClick={() => restablecer(u)}><KeyRound size={16} /></button>{' '}</>
+                  )}
+                  {u.activo && u.id === user.id && (
+                    <><button className="icon-btn" title="Es tu cuenta: tu contraseña se cambia en «Contraseña» del menú (o la restablece otro super administrador)" disabled><KeyRound size={16} /></button>{' '}</>
                   )}
                   <button className="icon-btn" title="Editar" onClick={() => setEditar({ ...u, password: '', email: u.email ?? '', email_personal: u.email_personal ?? '', turno_id: u.turno_id ?? '', grupo_id: u.grupo_id ?? '', jefe_id: u.jefe_id ?? '', dias_disponibles: '', sede_id: u.sede_id ?? '', sedes_admin: u.sedes_admin || [], tipo_jornada_id: u.tipo_jornada_id ?? '' })}><Pencil size={16} /></button>{' '}
                   {(soySuper || u.rol !== 'superadmin') && u.activo && <button className="icon-btn rojo" title="Desactivar" onClick={() => desactivar(u)}><UserX size={16} /></button>}
