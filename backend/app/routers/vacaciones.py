@@ -96,12 +96,16 @@ def _calcular(db: Session, empleado: Usuario, actor: Usuario, periodo_id: int, i
 
 
 def _validar_horas(db, empleado, actor, jornada, periodo, saldo, inicio, fin, horas, bloque=False):
-    if not jornada.por_horas:
-        return reglas.ResultadoValidacion(0, 0, [f"La jornada {jornada.nombre} no permite vacaciones por horas."], [], [])
+    sueltas = reglas.horas_sueltas(saldo.horas_disponible, jornada.horas_dia)
+    if not jornada.por_horas and horas > sueltas + 1e-9:
+        msg = f"La jornada {jornada.nombre} no permite vacaciones por horas"
+        msg += f"; solo puedes usar por horas tus {sueltas:g} h sueltas." if sueltas else "."
+        return reglas.ResultadoValidacion(0, 0, [msg], [], [])
     if fin != inicio:
         return reglas.ResultadoValidacion(0, 0, ["Las vacaciones por horas son de un solo día."], [], [])
     return reglas.validar_por_horas(
-        fecha=inicio, horas=horas, horas_dia=jornada.horas_dia, minimo_horas=jornada.minimo_horas,
+        fecha=inicio, horas=horas, horas_dia=jornada.horas_dia,
+        minimo_horas=jornada.minimo_horas if jornada.por_horas else min(1, sueltas),
         bloque_minimo=jornada.bloque_minimo, ciclo=ciclo_de(empleado), festivos=festivos_de(db, empleado, inicio, inicio),
         horas_disponibles=saldo.horas_disponible, periodo_inicio=periodo.fecha_inicio,
         periodo_vencimiento=periodo.fecha_vencimiento, hoy=hoy_de(empleado), permitir_pasado=es_admin(actor),
@@ -117,8 +121,12 @@ def _general_horas(db: Session, empleado: Usuario, actor: Usuario, fecha: date, 
         PeriodoVacaciones.usuario_id == empleado.id, PeriodoVacaciones.fecha_inicio <= fecha,
         PeriodoVacaciones.fecha_vencimiento >= fecha).order_by(PeriodoVacaciones.fecha_inicio)).all()
     total = sum(max(saldo_periodo(db, p, excluir_id=excluir_id).horas_disponible, 0) for p in periodos)
-    candidato = next((p for p in periodos
-                      if saldo_periodo(db, p, excluir_id=excluir_id).horas_disponible >= horas - 1e-9), None)
+    hd = jornada_de(empleado).horas_dia
+    if jornada_de(empleado).por_horas:
+        cabe = lambda d: d >= horas - 1e-9
+    else:  # sin vacaciones por horas: solo de las horas sueltas de un periodo
+        cabe = lambda d: reglas.horas_sueltas(d, hd) >= horas - 1e-9
+    candidato = next((p for p in periodos if cabe(saldo_periodo(db, p, excluir_id=excluir_id).horas_disponible)), None)
     if candidato is None:
         candidato = periodos[-1] if periodos else None
     if candidato is None:
@@ -238,13 +246,25 @@ def dias_laborales(data: DiasLaboralesIn, db: Session = Depends(get_db), user: U
                             fechas=fechas, excluidos=excluidos)
 
 
+def _horas_sueltas(db: Session, empleado: Usuario, periodo_id: int | None, fecha: date, excluir_id: int | None) -> float:
+    """Las horas que no completan un día en el periodo elegido (o el mayor de los vigentes en esa fecha)."""
+    hd = jornada_de(empleado).horas_dia
+    q = select(PeriodoVacaciones).where(PeriodoVacaciones.usuario_id == empleado.id)
+    q = q.where(PeriodoVacaciones.id == periodo_id) if periodo_id else         q.where(PeriodoVacaciones.fecha_inicio <= fecha, PeriodoVacaciones.fecha_vencimiento >= fecha)
+    return max((reglas.horas_sueltas(saldo_periodo(db, p, excluir_id=excluir_id).horas_disponible, hd)
+                for p in db.scalars(q)), default=0.0)
+
+
 @router.post("/calcular", response_model=CalculoOut)
 def calcular(data: CalculoIn, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     """Vista previa: días laborales, horas y reglas incumplidas, sin guardar."""
     empleado = _destino(db, user, data.usuario_id)
     bloque = _bloque(user, data.cuenta_como_bloque)
     jornada = jornada_de(empleado)
-    extra = dict(permite_horas=jornada.por_horas, horas_dia=jornada.horas_dia, minimo_horas=jornada.minimo_horas)
+    extra = dict(permite_horas=jornada.por_horas, horas_dia=jornada.horas_dia, minimo_horas=jornada.minimo_horas,
+                 horas_sueltas=_horas_sueltas(db, empleado, data.periodo_id, data.fecha_inicio, data.excluir_id))
+    if extra["horas_sueltas"] and not jornada.por_horas:
+        extra.update(permite_horas=True, minimo_horas=1, solo_sueltas=True)
     if data.periodo_id is None:
         if data.horas:
             tramos, res, horas_total = _general_horas(db, empleado, user, data.fecha_inicio, data.horas, data.excluir_id, bloque)

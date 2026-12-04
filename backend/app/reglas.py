@@ -52,6 +52,15 @@ def horas_otorgadas(dias_ley: int) -> float:
     return float(dias_ley * HORAS_DIA_LEY)
 
 
+def horas_sueltas(horas_disponibles: float, horas_dia: int) -> float:
+    """Horas del saldo que no completan un día (p. ej. 28 h en jornada de 12 h -> 4 h). Se pueden usar por horas
+    libremente: nunca forman un día ni el bloque de días seguidos."""
+    if horas_disponibles <= 0 or not horas_dia:
+        return 0.0
+    r = round(horas_disponibles % horas_dia, 2)
+    return 0.0 if r < 0.01 or r > horas_dia - 0.01 else r
+
+
 def horas_a_dias(horas: float, cat: str | int) -> float:
     """Horas a días de la jornada (`cat` puede ser la categoría o directamente las horas por día)."""
     hd = cat if isinstance(cat, int) else HORAS_DIA[cat]
@@ -328,7 +337,7 @@ def validar_por_horas(*, fecha: date, horas: float, horas_dia: int, minimo_horas
         errores.append(f"El periodo seleccionado vence el {periodo_vencimiento:%d/%m/%Y}.")
     if horas > horas_disponibles + 1e-9:
         errores.append(f"Saldo insuficiente: solicitas {horas:g} h y tienes {max(horas_disponibles, 0):g} h.")
-    elif not tiene_bloque and horas_disponibles - horas < bloque_minimo * horas_dia:
+    elif not tiene_bloque and horas_disponibles - horas < bloque_minimo * horas_dia             and horas > horas_sueltas(horas_disponibles, horas_dia) + 1e-9:
         errores.append(f"En este periodo aún no tomas tus {bloque_minimo} días seguidos; si tomas {horas:g} h ya no "
                        "podrías completarlos.")
     return ResultadoValidacion(0, float(horas), errores, advertencias, laborales)

@@ -428,6 +428,8 @@ class CalculoOut(BaseModel):
     permite_horas: bool = False
     horas_dia: int = 8
     minimo_horas: int = 1
+    horas_sueltas: float = 0  # horas del saldo que no completan un día: siempre se pueden usar por horas
+    solo_sueltas: bool = False  # la jornada no permite horas: solo se pueden usar las horas sueltas
 
 
 class VacacionesOut(ORM):
