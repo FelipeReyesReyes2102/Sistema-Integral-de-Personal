@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  ArrowLeft, Ban, Clock, Eye, EyeOff, FileText, Laptop, MousePointerClick, Pencil, Send, Stethoscope, Trash2, TreePalm, X,
-} from 'lucide-react'
+import { ArrowLeft, Ban, Check, Clock, Eye, EyeOff, FileText, Medal, MousePointerClick, Pencil, Send, Stethoscope, Trash2, TreePalm } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
+import VistaGeneral from '../components/VistaGeneral'
 import Modal from '../components/Modal'
 import PermisoModal from '../components/PermisoModal'
 import VacacionesModal from '../components/VacacionesModal'
 import YearCalendar from '../components/YearCalendar'
+import PanelSolicitud from '../components/PanelSolicitud'
 import PasosCadena from '../components/PasosCadena'
-import { SALIDAS_EQUIPO,
-  CATEGORIAS, esAdmin as esAdminFn, ESTADOS, ROLES, TIPOS_NOMINA, TIPOS_PERMISO_SOLICITABLES, ESTADOS_INCAPACIDAD, diaMes, nombreTipo, eventosPorFecha, estiloEvento, fmtFecha, hhmm, hoyISO, num,
-  parseISO, toISO,
-} from '../utils'
-import EventosDia from '../components/EventosDia'
+import { SALIDAS_EQUIPO, CATEGORIAS, PERMISO_CAPA, esPermisoCat, esAdmin as esAdminFn, ESTADOS, TIPOS_NOMINA, TIPOS_PERMISO_SOLICITABLES, ESTADOS_INCAPACIDAD, diaMes, nombreTipo, eventosPorFecha, estiloEstado, estiloEvento, fmtFecha, hhmm, hoyISO, num, parseISO, toISO, MESES } from '../utils'
+import EventosDia, { ContenidoDia } from '../components/EventosDia'
 import MiTurno from '../components/MiTurno'
 import Avatar from '../components/Avatar'
 import IconoCategoria from '../components/IconoCategoria'
@@ -36,9 +33,10 @@ const leerOcultos = () => {
 }
 
 export default function MisVacaciones({ usuarioId }) {
-  const { user, recargar } = useAuth()
+  const { user } = useAuth()
   const [empleado, setEmpleado] = useState(usuarioId ? null : user)
   const [periodos, setPeriodos] = useState([])
+  const [periodosCargados, setPeriodosCargados] = useState(false)
   const [periodoSel, setPeriodoSel] = useState(null)
   const [vacaciones, setVacaciones] = useState([])
   const [permisos, setPermisos] = useState([])
@@ -50,13 +48,17 @@ export default function MisVacaciones({ usuarioId }) {
   const [modal, setModal] = useState(null) // {tipo: 'vac'|'perm'|'ver'|'dia'|'consulta', item, tipoPermiso, inicial}
   const [lista, setLista] = useState(null) // categoría de Registros cuya lista de solicitudes está abierta ('todas' = todas)
   const [foco, setFoco] = useState(null) // categoría de Registros resaltada en el calendario
+  const [irA, setIrA] = useState(null)   // pide al calendario ir a un mes o al año completo
+  const filtroSaldo = foco?.startsWith('vacaciones:') ? foco.split(':')[1] : null
+  const filtroPermisos = foco?.startsWith('permisos:') ? foco.split(':')[1] : null
   const [ocultos, setOcultos] = useState(leerOcultos) // nombres de periodos sin color en el calendario
   useEffect(() => {
     try { localStorage.setItem('sip-periodos-ocultos', JSON.stringify(ocultos)) } catch { /* sin almacenamiento */ }
   }, [ocultos])
-  const alternarPeriodo = (nombre) => setOcultos((o) => (o.includes(nombre) ? o.filter((x) => x !== nombre) : [...o, nombre]))
   const [seleccion, setSeleccion] = useState(null) // {inicio, fin} elegido en el calendario
   const [selCalc, setSelCalc] = useState(null)
+  const [panelAbierto, setPanelAbierto] = useState(false) // panel flotante "Nueva solicitud"
+  const [formAbierto, setFormAbierto] = useState(false) // campos de la solicitud desplegados en el panel
   const [periodoSolicitud, setPeriodoSolicitud] = useState(null) // periodo del que se toman los días seleccionados
   const [error, setError] = useState('')
   const navigate = useNavigate()
@@ -75,7 +77,6 @@ export default function MisVacaciones({ usuarioId }) {
   const tiposPermiso = politica?.tipos_permiso || null
   const permisoHabilitado = (t) => !tiposPermiso || tiposPermiso.includes(t)
   const tiposSede = politica?.permisos_tipos || null
-  const hayOtros = (tiposSede || []).some((t) => !t.base)
 
   const cargar = useCallback(async () => {
     try {
@@ -85,6 +86,7 @@ export default function MisVacaciones({ usuarioId }) {
         usuarioId || !SALIDAS_EQUIPO ? [] : api('/equipos').catch(() => []),
       ])
       setPeriodos(ps)
+      setPeriodosCargados(true)
       setVacaciones(vs)
       setPermisos(pm)
       setConsultas(cs)
@@ -148,7 +150,6 @@ export default function MisVacaciones({ usuarioId }) {
     }
     return out
   }, [periodos, empleado?.fecha_ingreso])
-  const franjasDelAnio = franjas.filter((x) => x.desde <= `${anio}-12-31` && x.hasta >= `${anio}-01-01`)
   const franjasVisibles = franjas.filter((x) => !ocultos.includes(x.nombre))
 
   // Cumpleaños y aniversarios: en mi calendario se muestran según mis preferencias (Registros o menú Cumpleaños)
@@ -156,17 +157,19 @@ export default function MisVacaciones({ usuarioId }) {
   const verAnivs = !!usuarioId || user?.ver_aniversarios !== false
   const cumplesVisibles = useMemo(() => (calendario?.cumpleanos || [])
     .filter((c) => (c.tipo === 'aniversario' ? verAnivs : verCumples)), [calendario, verCumples, verAnivs])
-  const calendarioVisible = useMemo(() => calendario && { ...calendario, cumpleanos: cumplesVisibles }, [calendario, cumplesVisibles])
-  async function alternarEstimados(k) {
-    const p = { ver_cumpleanos: user?.ver_cumpleanos !== false, ver_aniversarios: user?.ver_aniversarios !== false }
-    p[k] = !p[k]
-    try {
-      await api('/estimados/preferencias', { method: 'PUT', body: p })
-      await recargar()
-    } catch (e) {
-      setError(e.message)
-    }
-  }
+  // Vacaciones de periodos anteriores al actual: van en gris en el calendario para distinguirlas
+  const idPeriodoActual = useMemo(() => {
+    const sel = periodos.find((p) => p.id === periodoSel)
+    if (sel) return sel.id
+    return [...periodos].sort((a, b) => b.fecha_inicio.localeCompare(a.fecha_inicio))[0]?.id ?? null
+  }, [periodos, periodoSel])
+  const calendarioVisible = useMemo(() => {
+    if (!calendario) return calendario
+    const anteriores = new Set(vacaciones.filter((v) => idPeriodoActual && v.periodo_id !== idPeriodoActual).map((v) => v.id))
+    const vacs = Object.fromEntries(Object.entries(calendario.vacaciones || {})
+      .map(([f, v]) => [f, anteriores.has(v.id) ? { ...v, anterior: true } : v]))
+    return { ...calendario, vacaciones: vacs, cumpleanos: cumplesVisibles }
+  }, [calendario, cumplesVisibles, vacaciones, idPeriodoActual])
 
   // Aniversario de ingreso en el año mostrado: resaltado (renueva el periodo de vacaciones) salvo que lo oculte
   const aniversario = useMemo(() => {
@@ -177,6 +180,18 @@ export default function MisVacaciones({ usuarioId }) {
     const anios = anio - Number(fi.slice(0, 4))
     return { fecha: toISO(new Date(anio, m - 1, dia)), titulo: `Aniversario: ${anios} año${anios === 1 ? '' : 's'} en la empresa · inicia el Periodo ${anio}` }
   }, [empleado?.fecha_ingreso, anio])
+
+  // Vista General del calendario: solo lo propio (una fila, con su aniversario y su cumpleaños)
+  const filaGeneral = useMemo(() => {
+    if (!empleado || !calendarioVisible) return []
+    const extras = {}
+    const poner = (f, x) => (extras[f] ||= []).push({ ...x, fecha: f })
+    if (verAnivs && aniversario) poner(aniversario.fecha, { tipo: 'aniversario', titulo: aniversario.titulo })
+    for (const c of calendarioVisible.cumpleanos || []) {
+      if (c.propio && c.tipo !== 'aniversario') poner(c.fecha, { tipo: 'cumpleanos', titulo: '¡Tu cumpleaños!' })
+    }
+    return [{ persona: empleado, eventos: eventosPorFecha(calendarioVisible), extras, noLab: new Set(calendarioVisible.no_laborables || []) }]
+  }, [empleado, calendarioVisible, aniversario, verAnivs])
 
   // Vista previa de días laborales del rango seleccionado en el calendario
   useEffect(() => {
@@ -195,17 +210,20 @@ export default function MisVacaciones({ usuarioId }) {
     }).then(setSelCalc).catch(() => {})
   }, [seleccion, periodos, periodoSolicitud])
 
-  // Esc cancela la selección de días y luego el resaltado (si no hay una ventana abierta)
+  // Al marcar días en el calendario se abre el panel flotante de la solicitud
+  useEffect(() => { if (seleccion) setPanelAbierto(true) }, [seleccion])
+
+  // Esc cierra el panel (y quita la selección de días); después quita el resaltado (si no hay una ventana abierta)
   useEffect(() => {
-    if ((!seleccion && !foco) || modal || lista) return
+    if ((!seleccion && !foco && !panelAbierto) || modal || lista) return
     const alPresionar = (e) => {
-      if (e.key !== 'Escape') return
-      if (seleccion) setSeleccion(null)
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (panelAbierto || seleccion) { setPanelAbierto(false); setSeleccion(null) }
       else setFoco(null)
     }
     window.addEventListener('keydown', alPresionar)
     return () => window.removeEventListener('keydown', alPresionar)
-  }, [seleccion, foco, modal, lista])
+  }, [seleccion, foco, panelAbierto, modal, lista])
 
   const refrescar = () => {
     setModal(null)
@@ -230,12 +248,63 @@ export default function MisVacaciones({ usuarioId }) {
   // Periodos vigentes anteriores al actual con saldo: se pierden al cumplir 18 meses
   const vigentesConSaldo = periodos.filter((p) => p.vigente && p.dias_disponible > 0)
   const porVencer = vigentesConSaldo.length > 1 ? vigentesConSaldo[vigentesConSaldo.length - 1] : null
+  // Vencimiento a la vista: 12 meses por default; ya en los 6 meses extra (prórroga) se muestra la fecha final en naranja
+  const vence12 = (iso) => { const d = parseISO(iso); d.setDate(d.getDate() + 1); d.setMonth(d.getMonth() - 6); d.setDate(d.getDate() - 1); return toISO(d) }
   const diasParaVencer = porVencer ? Math.ceil((parseISO(porVencer.fecha_vencimiento) - new Date()) / 864e5) : null
 
   const eventos = useMemo(() => eventosPorFecha(calendario), [calendario])
+
+  // Leyenda del saldo como filtro: marca las vacaciones por aprobar o tomadas. Si caen en un solo mes se va a ese mes;
+  // si están en varios, se muestra el año completo. «Disponibles» quita el filtro y regresa al mes actual.
+  function filtrarSaldo(estado, cat = 'vacaciones') {
+    if (!estado || foco === `${cat}:${estado}`) {
+      setFoco(null)
+      setIrA({ vista: 'mes', mes: new Date().getMonth() })
+      return
+    }
+    setFoco(`${cat}:${estado}`)
+    const delGrupo = (e) => (cat === 'permisos' ? e.permiso : e.cat === cat)
+    const meses = new Set(Object.entries(eventos)
+      .filter(([, evs]) => evs.some((e) => delGrupo(e) && e.estado === estado))
+      .map(([f]) => Number(f.slice(5, 7)) - 1))
+    if (meses.size === 1) setIrA({ vista: 'mes', mes: [...meses][0] })
+    else if (meses.size > 1) setIrA({ vista: 'anio' })
+  }
+
+  // Lo que hay en los días seleccionados (se muestra arriba del panel, antes de crear la solicitud)
+  const infoSeleccion = useMemo(() => {
+    if (!seleccion?.inicio) return null
+    const fin = seleccion.fin || seleccion.inicio
+    const fechas = []
+    for (const d = parseISO(seleccion.inicio); toISO(d) <= fin && fechas.length < 400; d.setDate(d.getDate() + 1)) fechas.push(toISO(d))
+    const dias = new Set(fechas)
+    const vistos = new Set()
+    const evs = []
+    for (const f of fechas) {
+      for (const e of eventos[f] || []) {
+        const k = `${e.cat}-${e.id ?? f}`
+        if (!vistos.has(k)) { vistos.add(k); evs.push(e) }
+      }
+    }
+    // Vacaciones u home office vigentes: ese día no admite otra solicitud (solo cancelarla)
+    const ocupados = evs.filter((e) => ['vacaciones', 'home_office'].includes(e.cat) && ['borrador', 'solicitado', 'validado'].includes(e.estado))
+    return {
+      unDia: fechas.length === 1,
+      eventos: evs,
+      ocupados,
+      festivos: (calendario?.festivos || []).filter((x) => dias.has(x.fecha)),
+      descanso: fechas.length === 1 && (calendario?.no_laborables || []).includes(fechas[0]),
+      cumpleanos: (calendarioVisible?.cumpleanos || []).filter((c) => dias.has(c.fecha)),
+      aniversario: aniversario && dias.has(aniversario.fecha) ? aniversario.titulo : null,
+    }
+  }, [seleccion, eventos, calendario, calendarioVisible, aniversario])
+  // Las capas cuentan lo del mes que se ve en el calendario (o el año completo en la vista de año)
+  const [vistaCal, setVistaCal] = useState({ vista: 'mes', mes: new Date().getMonth() })
+  const prefijo = vistaCal.vista !== 'anio' ? `${anio}-${String(vistaCal.mes + 1).padStart(2, '0')}` : String(anio)
   const registros = useMemo(() => {
     const r = Object.fromEntries(Object.keys(CATEGORIAS).map((k) => [k, { dias: 0, aprobados: 0, pendientes: 0, horas: 0 }]))
-    for (const evs of Object.values(eventos)) {
+    for (const [f, evs] of Object.entries(eventos)) {
+      if (!f.startsWith(prefijo)) continue
       for (const e of evs) {
         const k = e.cat === 'consulta_medica' ? 'consulta' : e.cat
         if (!r[k]) continue
@@ -246,15 +315,25 @@ export default function MisVacaciones({ usuarioId }) {
     }
     for (const pm of permisos) {
       const k = CATEGORIAS[pm.tipo] ? pm.tipo : 'otro_permiso'
-      if (pm.fecha.startsWith(String(anio)) && r[k] && !pm.por_dias && pm.tipo !== 'home_office' && ['solicitado', 'validado'].includes(pm.estado)) {
+      if (pm.fecha.startsWith(prefijo) && r[k] && !pm.por_dias && pm.tipo !== 'home_office' && ['solicitado', 'validado'].includes(pm.estado)) {
         r[k].horas += pm.horas
       }
     }
-    r.festivo.dias = (calendario?.festivos || []).length
-    r.equipo.dias = equipos.filter((s) => s.estado !== 'cancelado' && s.fecha_inicio.slice(0, 4) <= String(anio) && s.fecha_fin.slice(0, 4) >= String(anio)).length
-    r.cumpleanos.dias = cumplesVisibles.length
+    // Todos los tipos de permiso juntos en una sola capa «Permisos»
+    r.permisos = { dias: 0, aprobados: 0, pendientes: 0 }
+    for (const [f, evs] of Object.entries(eventos)) {
+      if (f.startsWith(prefijo)) r.permisos.dias += evs.filter((e) => e.permiso).length
+    }
+    const n = prefijo.length
+    r.festivo.dias = (calendario?.festivos || []).filter((x) => x.fecha.startsWith(prefijo)).length
+    r.equipo.dias = equipos.filter((s) => s.estado !== 'cancelado' && s.fecha_inicio.slice(0, n) <= prefijo && s.fecha_fin.slice(0, n) >= prefijo).length
+    // Cumpleaños y aniversarios van por separado (el aniversario propio cuenta con los del personal)
+    const delPeriodo = cumplesVisibles.filter((c) => c.fecha.startsWith(prefijo))
+    r.cumpleanos.dias = delPeriodo.filter((c) => c.tipo !== 'aniversario').length
+    r.aniversario.dias = delPeriodo.filter((c) => c.tipo === 'aniversario').length
+      + (verAnivs && aniversario?.fecha?.startsWith(prefijo) ? 1 : 0)
     return r
-  }, [eventos, permisos, equipos, calendario, cumplesVisibles, anio])
+  }, [eventos, permisos, equipos, calendario, cumplesVisibles, prefijo, aniversario, verAnivs])
 
   const base = periodo ? Math.max(periodo.horas_otorgadas, periodo.horas_total) : 0
   const pct = (h) => (base > 0 ? `${Math.max(0, (h / base) * 100)}%` : '0%')
@@ -264,159 +343,232 @@ export default function MisVacaciones({ usuarioId }) {
   const tomadosAntes = periodo ? Math.max(0, -periodo.ajuste_horas) : 0
   const extra = periodo ? Math.max(0, periodo.ajuste_horas) : 0
 
-  // Tarjeta del usuario: foto, tipo de usuario, puesto, ingreso, antigüedad, nómina, jefe y turno
-  const perfil = empleado && (
-    <div className="card ps-perfil">
-      <div className="pf-cab">
-        {usuarioId && <button className="icon-btn plain" onClick={() => navigate(-1)} title="Regresar"><ArrowLeft size={16} /></button>}
-        <Avatar usuario={empleado} tam={48} />
-        <div className="pf-datos">
-          <div className="pf-nombre" title={empleado.nombre}>{empleado.nombre}</div>
-          <div className="pf-puesto">{[empleado.puesto, empleado.departamento].filter(Boolean).join(' · ')}</div>
-          <span className="chip pf-rol">{ROLES[empleado.rol]}{empleado.es_jefe && !esAdminFn(empleado) ? ' · Jefe' : ''}</span>
-        </div>
-      </div>
-      <dl className="pf-lista">
-        <dt>Ingreso</dt>
-        <dd>
-          {fmtFecha(empleado.fecha_ingreso, false)}
-          <span className="muted"> · {empleado.antiguedad_anios > 0 ? `${empleado.antiguedad_anios} año(s)` : 'menos de 1 año'}</span>
-        </dd>
-        {empleado.fecha_nacimiento && <><dt>Cumpleaños</dt><dd>{diaMes(empleado.fecha_nacimiento)}</dd></>}
-        {empleado.numero_empleado && <><dt>Nómina</dt><dd>{empleado.numero_empleado}</dd></>}
-        {empleado.jefe_nombre ? <><dt>Jefe</dt><dd>{empleado.jefe_nombre}</dd></>
-          : empleado.jefes_grupo_nombres?.length > 0 && <><dt>{empleado.subgrupo_nombre ? `Jefes (${empleado.subgrupo_nombre})` : 'Jefes del grupo'}</dt><dd>{empleado.jefes_grupo_nombres.join(', ')}</dd></>}
-        {empleado.grupo_nombre && <><dt>Grupo</dt><dd>{empleado.grupo_nombre}</dd></>}
-      </dl>
-      <MiTurno usuarioId={usuarioId} incrustado />
+  const tomados = periodo ? periodo.dias_validado + aDias(tomadosAntes) : 0
+  const borrador = periodo ? aDias(periodo.horas_borrador) : 0
+
+  // Franja única y compacta: datos del usuario (ingreso, nómina y turno) y balance de vacaciones
+  const avisoVence = porVencer && (
+    <div className="mv-aviso vencido" title="Después de 18 meses los días no usados se pierden">
+      Usa antes del {fmtFecha(porVencer.fecha_vencimiento, false)} tus {num(porVencer.dias_disponible)} día(s) del {porVencer.nombre}
+      {diasParaVencer !== null && ` (faltan ${diasParaVencer} días)`}
     </div>
   )
 
-  // Franja superior: usuario, saldo y registros del año
-  const panel = (
-    <div className={`panel-sup ${tab === 'calendario' ? 'oculto-movil' : ''}`}>
-      {perfil}
+  // Apartado de permisos (como el saldo de vacaciones): cuántos van en el año, por aprobar y tomados
+  const permisosAnio = useMemo(() => {
+    // Solo permisos (llegar tarde, salir temprano, no asistir…): home office va aparte
+    const delAnio = permisos.filter((p) => esPermisoCat(p.cat || p.tipo)
+      && p.fecha.slice(0, 4) <= String(anio) && (p.fecha_fin || p.fecha).slice(0, 4) >= String(anio))
+    const porAprobar = delAnio.filter((p) => p.estado === 'solicitado').length
+    const tomados = delAnio.filter((p) => p.estado === 'validado').length
+    return { porAprobar, tomados, total: porAprobar + tomados }
+  }, [permisos, anio])
 
-      <div className="card ps-saldo">
-        <div className="ps-cab">
-          <span className="ps-titulo">Vacaciones</span>
-          {periodos.length > 1 ? (
-            <select className="ps-select" value={periodoSel ?? ''}
-              onChange={(e) => elegirPeriodo(e.target.value === 'general' ? 'general' : Number(e.target.value))}>
-              {hayGeneral && <option value="general">General</option>}
-              {periodos.filter((p) => p.vigente).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-              {periodos.some((p) => !p.vigente) && (
-                <optgroup label="Vencidos">
-                  {periodos.filter((p) => !p.vigente).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-                </optgroup>
-              )}
-            </select>
-          ) : periodo && <span className="muted">{periodo.nombre}</span>}
+  const resumen = empleado && (
+    <div className={`card mv-resumen ${tab === 'calendario' ? 'oculto-movil' : ''}`}>
+      <div className="mv-perfil">
+        {usuarioId && <button className="icon-btn plain" onClick={() => navigate(-1)} title="Regresar"><ArrowLeft size={16} /></button>}
+        <div className="mv-foto">
+          <Avatar usuario={empleado} tam={60} />
+          {empleado.fecha_ingreso && (
+            <span className={`mv-medalla ${empleado.antiguedad_anios > 0 ? '' : 'nuevo'}`} tabIndex={0}
+              data-tip={`Ingreso: ${fmtFecha(empleado.fecha_ingreso, false)} · ${empleado.antiguedad_anios > 0
+                ? `${empleado.antiguedad_anios} aniversario${empleado.antiguedad_anios === 1 ? '' : 's'}` : 'menos de 1 año'}`}
+              aria-label={`${empleado.antiguedad_anios || 0} aniversarios; ingreso el ${fmtFecha(empleado.fecha_ingreso, false)}`}>
+              <Medal size={11} /><b>{empleado.antiguedad_anios || 0}</b>
+            </span>
+          )}
         </div>
+        <div className="mv-perfil-datos">
+          <h2 className="mv-nombre" title={empleado.nombre}>{empleado.nombre}</h2>
+          <div className="mv-puesto">
+            <span className="mv-puesto-txt">{[empleado.puesto, empleado.departamento].filter(Boolean).join(' · ')}</span>
+            {empleado.numero_empleado && <span className="mv-nomina">Nómina <b>{empleado.numero_empleado}</b></span>}
+          </div>
+          <MiTurno usuarioId={usuarioId} incrustado />
+        </div>
+      </div>
+
+      <div className="mv-saldo">
+        <span className="mv-saldo-ico" title="Balance de vacaciones"><TreePalm size={17} /></span>
         {periodoSel === 'general' ? (
           <>
-            <div className="ps-numero"><b>{num(diasGeneral)}</b> días disponibles</div>
-            <div className="ps-reparto">
+            <div className="mv-numero"><b>{num(diasGeneral)}</b><span>días disponibles<small>Suma de tus periodos con saldo</small></span></div>
+            <div className="mv-saldo-barra mv-reparto">
               {periodosConSaldo.map((p, i) => (
-                <div key={p.id} style={{ '--c': colorPeriodo(p) }}>
-                  <i /> {p.nombre} <b>{num(p.dias_disponible)} d</b>
-                  <span className="muted"> · vence {fmtFecha(p.fecha_vencimiento, false)}{i === 0 ? ' · se usa primero' : ''}</span>
-                </div>
+                <span key={p.id} style={{ '--c': colorPeriodo(p) }} title={`Vence el ${fmtFecha(p.fecha_vencimiento, false)}`}>
+                  <i /> {p.nombre} <b>{num(p.dias_disponible)} d</b>{i === 0 ? <span className="muted"> · se usa primero</span> : null}
+                </span>
               ))}
+              {avisoVence}
             </div>
           </>
         ) : periodo ? (
           <>
-            <div className="ps-numero" title={[
+            <div className="mv-numero" title={[
               `${num(diasLey)} días por antigüedad${esPlanta ? ' (de 12 h)' : ''}`,
               tomadosAntes > 0 && `${num(aDias(tomadosAntes))} tomados antes del sistema`,
               extra > 0 && `+${num(aDias(extra))} de ajuste`,
             ].filter(Boolean).join(' · ')}>
-              <b>{num(periodo.dias_disponible)}</b> de {num(diasLey + aDias(extra))} días disponibles
+              <b>{num(periodo.dias_disponible)}</b>
+              <span>de {num(diasLey + aDias(extra))} días disponibles
+                {(() => {
+                  const limite = vence12(periodo.fecha_vencimiento)
+                  const extra = periodo.vigente && hoyISO() > limite
+                  return periodo.vigente
+                    ? <small className={extra ? 'mv-vence-extra' : ''}
+                        title={extra ? `En los 6 meses extra desde el ${fmtFecha(limite, false)}` : `Con 6 meses extra: hasta el ${fmtFecha(periodo.fecha_vencimiento, false)}`}>
+                        Vencen el {fmtFecha(extra ? periodo.fecha_vencimiento : limite, false)}</small>
+                    : <small>Vencieron el {fmtFecha(periodo.fecha_vencimiento, false)}</small>
+                })()}</span>
             </div>
-            <div className="barra delgada">
-              <div className="c-disp" style={{ width: pct(periodo.horas_disponible) }} />
-              <div className="c-borr" style={{ width: pct(periodo.horas_borrador) }} />
-              <div className="c-soli" style={{ width: pct(periodo.horas_solicitado) }} />
-              <div className="c-vali" style={{ width: pct(periodo.horas_validado) }} />
-              <div className="c-antes" style={{ width: pct(tomadosAntes) }} />
-              <div style={{ width: pct(periodo.horas_perdidas), background: 'var(--danger)' }} />
-            </div>
-            <div className="ps-cifras">
-              <div><b>{num(periodo.dias_solicitado)}</b>por aprobar</div>
-              <div><b>{num(periodo.dias_validado + aDias(tomadosAntes))}</b>tomados</div>
-              <div><b>{fmtFecha(periodo.fecha_vencimiento, false)}</b>{periodo.vigente ? 'vencen' : 'vencieron'}</div>
-            </div>
-            {periodo.vigente ? (
-              <div className={`ps-bloque ${periodo.bloque_cumplido ? 'ok' : ''}`}>
-                {periodo.bloque_cumplido
-                  ? `✓ Ya tomaste tus ${periodo.minimo_dias} días seguidos`
-                  : `Recuerda tomar ${periodo.minimo_dias} días seguidos al menos una vez`}
+            <div className="mv-saldo-barra">
+              <div className="mv-barra" role="img"
+                aria-label={`${num(periodo.dias_disponible)} disponibles, ${num(periodo.dias_solicitado)} por aprobar, ${num(tomados)} tomados`}>
+                {/* Orden: disponibles, por aprobar y tomados (como la leyenda) */}
+                <div className="c-disp" style={{ width: pct(periodo.horas_disponible) }} title={`${num(periodo.dias_disponible)} disponibles`} />
+                <div className="c-soli" style={{ width: pct(periodo.horas_solicitado) }} title={`${num(periodo.dias_solicitado)} por aprobar`} />
+                <div className="c-borr" style={{ width: pct(periodo.horas_borrador) }} />
+                <div className="c-tom" style={{ width: pct(periodo.horas_validado + tomadosAntes) }} title={`${num(tomados)} tomados`} />
+                <div className="c-perd" style={{ width: pct(periodo.horas_perdidas) }} />
               </div>
-            ) : (
-              <div className="ps-bloque vencido">
-                {periodo.dias_perdidos > 0 ? `Periodo vencido: se perdieron ${num(periodo.dias_perdidos)} día(s)` : 'Periodo vencido'}
+              <div className="mv-leyenda filtros">
+                <button type="button" className={filtroSaldo === 'solicitado' ? 'activo' : ''} aria-pressed={filtroSaldo === 'solicitado'}
+                  onClick={() => filtrarSaldo('solicitado')} title="Marcar en el calendario las vacaciones por aprobar">
+                  <i className="c-soli" /> Por aprobar <b>{num(periodo.dias_solicitado)}</b>
+                </button>
+                {borrador > 0 && <span><i className="c-borr" /> Borrador <b>{num(borrador)}</b></span>}
+                <button type="button" className={filtroSaldo === 'validado' ? 'activo' : ''} aria-pressed={filtroSaldo === 'validado'}
+                  onClick={() => filtrarSaldo('validado')} title="Marcar en el calendario las vacaciones tomadas">
+                  <i className="c-tom" /> Tomados <b>{num(tomados)}</b>
+                </button>
+                {periodo.dias_perdidos > 0 && <span><i className="c-perd" /> Perdidos <b>{num(periodo.dias_perdidos)}</b></span>}
               </div>
-            )}
+              {!periodo.vigente && (
+                <div className="mv-aviso vencido">
+                  {periodo.dias_perdidos > 0 ? `Periodo vencido: se perdieron ${num(periodo.dias_perdidos)} día(s)` : 'Periodo vencido'}
+                </div>
+              )}
+              {avisoVence}
+            </div>
           </>
         ) : (
-          <div className="ps-pie" style={{ marginTop: 6 }}>Aún no tienes días: se generan al cumplir cada año de servicio.</div>
-        )}
-        {porVencer && (
-          <div className="ps-bloque vencido" title="Después de 18 meses los días no usados se pierden">
-            Usa antes del {fmtFecha(porVencer.fecha_vencimiento, false)} tus {num(porVencer.dias_disponible)} día(s) del {porVencer.nombre}
-            {diasParaVencer !== null && ` (faltan ${diasParaVencer} días)`}
+          <div className="mv-saldo-barra">
+            {periodosCargados
+              ? <div className="mv-aviso">Aún no tienes días: se generan al cumplir cada año de servicio.</div>
+              : <span className="muted">Cargando…</span>}
           </div>
         )}
       </div>
 
-      <div className="card ps-registros">
-        <PanelRegistros anio={anio} registros={registros} franjas={franjasDelAnio} foco={foco}
-          visible={(k) => (['llegada_tarde', 'salida_temprana', 'salida_intermedia', 'home_office'].includes(k) ? permisoHabilitado(k)
-            : k === 'otro_permiso' ? hayOtros
-            : k === 'incapacidad' ? false
-            : k === 'consulta' ? politica?.modulo_consultas !== false : k === 'cumpleanos' ? politica?.modulo_cumpleanos !== false : true)
-            || (registros[k]?.dias || 0) > 0}
-          ocultos={ocultos} onPeriodo={alternarPeriodo}
-          onTodosPeriodos={(ver) => setOcultos(ver ? [] : franjasDelAnio.map((x) => x.nombre))}
-          aniversario={aniversario} miCumple={(calendario?.cumpleanos || []).find((c) => c.propio && c.tipo !== 'aniversario')}
-          verCumples={verCumples} verAnivs={verAnivs} onEstimados={usuarioId ? undefined : alternarEstimados}
-          onFoco={(k) => setFoco((f) => (f === k ? null : k))}
-          onAbrir={(k) => { setFoco(k === 'todas' ? null : k); setLista(k) }} />
-      </div>
+      {tiposSede?.length > 0 && (
+        <div className="mv-permisos">
+          <span className="mv-saldo-ico permisos" title="Permisos del año"><FileText size={17} /></span>
+          <div className="mv-numero">
+            <b>{permisosAnio.total}</b>
+            <span>permiso{permisosAnio.total === 1 ? '' : 's'}<small>en {anio}</small></span>
+          </div>
+          <div className="mv-saldo-barra">
+            <div className="mv-barra" role="img" aria-label={`${permisosAnio.porAprobar} por aprobar, ${permisosAnio.tomados} tomados`}>
+              <div className="c-soli" style={{ width: permisosAnio.total ? `${(permisosAnio.porAprobar / permisosAnio.total) * 100}%` : '0%' }} />
+              <div className="c-tom" style={{ width: permisosAnio.total ? `${(permisosAnio.tomados / permisosAnio.total) * 100}%` : '0%' }} />
+            </div>
+            <div className="mv-leyenda filtros">
+              <button type="button" className={filtroPermisos === 'solicitado' ? 'activo' : ''} aria-pressed={filtroPermisos === 'solicitado'}
+                onClick={() => filtrarSaldo('solicitado', 'permisos')} title="Marcar en el calendario los permisos por aprobar">
+                <i className="c-soli" /> Por aprobar <b>{permisosAnio.porAprobar}</b>
+              </button>
+              <button type="button" className={filtroPermisos === 'validado' ? 'activo' : ''} aria-pressed={filtroPermisos === 'validado'}
+                onClick={() => filtrarSaldo('validado', 'permisos')} title="Marcar en el calendario los permisos tomados">
+                <i className="c-tom" /> Tomados <b>{permisosAnio.tomados}</b>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 
+  const ayuda = !seleccion
+    ? <>Clic en un día para elegirlo o <b>arrastra</b> para elegir varios. Pasa el mouse sobre un día para ver sus eventos.</>
+    : !seleccion.fin ? <>Ahora marca el <b>último día</b>.</>
+    : <>Revisa la información del día; desde ahí puedes <b>crear tu solicitud</b>.</>
+
   return (
-    <div className="vac-pagina">
+    <div className="vac-pagina mv">
       <div className="tabs">
         <button className={tab === 'resumen' ? 'activo' : ''} onClick={() => setTab('resumen')}>RESUMEN</button>
         <button className={tab === 'calendario' ? 'activo' : ''} onClick={() => setTab('calendario')}>CALENDARIO</button>
       </div>
-      {panel}
+      {resumen}
       {error && <div className="alerta error">{error}</div>}
 
-      <div className={`card cal-card ${tab === 'resumen' ? 'oculto-movil' : ''}`}>
-        {!soloLectura && (
-          <BarraSeleccion seleccion={seleccion} calc={selCalc} onLimpiar={() => setSeleccion(null)}
-            periodos={periodosConSaldo} periodoId={periodoSolicitud} onPeriodo={setPeriodoSolicitud}
-            hayGeneral={hayGeneral} diasGeneral={diasGeneral} maxDias={maxDias} fechaMax={fechaMax}
-            homeOffice={permisoHabilitado('home_office')}
-            permisos={tiposSede ? tiposSede.some((t) => t.clave !== 'home_office')
-              : ['llegada_tarde', 'salida_temprana', 'salida_intermedia'].some(permisoHabilitado)}
-            permisoPorDias={(tiposSede || []).some((t) => t.modalidad === 'dias' && t.clave !== 'home_office')}
-            onVacaciones={() => setModal({ tipo: 'vac', inicial: { fecha_inicio: seleccion.inicio, fecha_fin: seleccion.fin || seleccion.inicio, periodo_id: esGeneral ? null : periodoSolicitud } })}
-            onPermiso={() => setModal({ tipo: 'perm', fechaInicial: seleccion.inicio, fechaFinInicial: seleccion.fin || seleccion.inicio })}
-            onHomeOffice={() => setModal({ tipo: 'perm', tipoPermiso: 'home_office', fechaInicial: seleccion.inicio, fechaFinInicial: seleccion.fin || seleccion.inicio })}
-            onNuevaVacacion={periodosConSaldo.length > 0 ? () => setModal({ tipo: 'vac' }) : null}
-            onNuevoPermiso={() => setModal({ tipo: 'perm' })}
-            onEquipo={usuarioId || !SALIDAS_EQUIPO ? null : () => setModal({ tipo: 'equipo', inicial: seleccion ? { fecha_inicio: seleccion.inicio, fecha_fin: seleccion.fin || seleccion.inicio } : null })} />
+      <div className={`mv-principal ${soloLectura ? 'sin-panel' : ''}`}>
+        <div className={`card mv-cal ${tab === 'resumen' ? 'oculto-movil' : ''}`}>
+          <YearCalendar anio={anio} onAnio={setAnio} datos={calendarioVisible} seleccion={seleccion} compacto vistaInicial="mes" arrastrar
+            onVista={setVistaCal}
+            onSeleccion={soloLectura ? undefined : (s) => { setSeleccion(s); setFormAbierto(false) }}
+            onDia={(f) => setModal({ tipo: 'dia', fecha: f })}
+            franjas={franjasVisibles} aniversario={verAnivs ? aniversario : null}
+            foco={foco} irA={irA}
+            vistaGeneral={({ anio: a, mes: m, escala, irMes }) => (
+              <VistaGeneral anio={a} mes={m} escala={escala} irMes={irMes} foco={foco} filas={filaGeneral} festivos={calendario?.festivos || []}
+                onDia={(f) => setModal({ tipo: 'dia', fecha: f })} />
+            )}
+            enBarra={(
+              <CapasRegistros registros={registros} foco={foco}
+                periodoTxt={vistaCal.vista !== 'anio' ? MESES[vistaCal.mes].toLowerCase() : String(anio)}
+                onFoco={(k) => setFoco((f) => (f === k ? null : k))}
+                onAbrir={(k) => { setFoco(k === 'todas' ? null : k); setLista(k.split(':')[0]) }} />
+            )}
+            bajoBarra={(
+              <>
+                <div className="mv-ayuda">
+                  <MousePointerClick size={15} />
+                  <span>{vistaCal.general ? (vistaCal.vista === 'anio' ? 'Clic en un mes para verlo por días.' : 'Clic en un día con algo para ver sus detalles.') : soloLectura ? 'Clic en un día para ver qué hay.' : ayuda}</span>
+                  <span className="ley-estados">
+                    <i style={estiloEstado('vacaciones', 'validado')}><Check size={11} strokeWidth={3.4} /></i> Aprobado
+                    <i style={estiloEstado('vacaciones', 'solicitado')}><Clock size={11} strokeWidth={3} /></i> Pendiente
+                  </span>
+                </div>
+              </>
+            )} />
+        </div>
+
+        {!soloLectura && panelAbierto && <div className="mv-velo" onClick={() => { setPanelAbierto(false); setSeleccion(null) }} />}
+        {!soloLectura && panelAbierto && (
+          <div className="mv-lateral" role="dialog" aria-modal="true" aria-label="Día seleccionado">
+            <PanelSolicitud onCerrar={() => { setPanelAbierto(false); setSeleccion(null) }} seleccion={seleccion}
+              formAbierto={formAbierto} onFormAbierto={setFormAbierto}
+              empleado={empleado} usuarioId={usuarioId}
+              noLaborable={(f) => (calendario?.no_laborables || []).includes(f) || (calendario?.festivos || []).some((x) => x.fecha === f)}
+              diaInfo={(f) => ({ festivo: (calendario?.festivos || []).some((x) => x.fecha === f), evento: eventos[f]?.[0] || null })}
+              onEnviado={() => { setPanelAbierto(false); setFormAbierto(false); refrescar() }}
+              bloqueo={infoSeleccion?.ocupados.length ? `${infoSeleccion.unDia ? 'Este día ya tiene' : 'Estos días ya tienen'} ${
+                [...new Set(infoSeleccion.ocupados.map((e) => (e.cat === 'vacaciones' ? 'vacaciones' : 'home office')))].join(' y ')
+              }, así que no admite otra solicitud. Si ya no lo necesitas, cancélalo arriba.` : null}
+              info={infoSeleccion && (
+                <ContenidoDia eventos={infoSeleccion.eventos} festivos={infoSeleccion.festivos} descanso={infoSeleccion.descanso}
+                  cumpleanos={infoSeleccion.cumpleanos} aniversario={infoSeleccion.aniversario} conFecha={!infoSeleccion.unDia}
+                  acciones={{ propio: !usuarioId, sedeId: empleado?.sede_id, empleadoId: empleado?.id, onCambio: () => { cargar(); cargarCalendario() } }} />
+              )} onSeleccion={setSeleccion} calc={selCalc}
+              periodos={periodosConSaldo} periodoId={periodoSolicitud} onPeriodo={setPeriodoSolicitud}
+              hayGeneral={hayGeneral} diasGeneral={diasGeneral} maxDias={maxDias} fechaMax={fechaMax}
+              colorDe={colorPeriodo} periodoBloque={esGeneral ? null : periodoElegido}
+              homeOffice={permisoHabilitado('home_office')}
+              permisos={tiposSede ? tiposSede.some((t) => ['llegada_tarde', 'salida_temprana', 'no_asistir_a_planta'].includes(t.clave))
+                : ['llegada_tarde', 'salida_temprana'].some(permisoHabilitado)}
+              onVacaciones={(comentario) => setModal({ tipo: 'vac', inicial: seleccion
+                ? { fecha_inicio: seleccion.inicio, fecha_fin: seleccion.fin || seleccion.inicio, periodo_id: esGeneral ? null : periodoSolicitud, comentario }
+                : { comentario } })}
+              onHomeOffice={(comentario) => setModal({ tipo: 'perm', tipoPermiso: 'home_office', motivo: comentario,
+                fechaInicial: seleccion?.inicio, fechaFinInicial: seleccion ? seleccion.fin || seleccion.inicio : undefined })}
+              onPermiso={(comentario, tipoP, hora) => setModal({ tipo: 'perm', tipoPermiso: tipoP, motivo: comentario, fechaFija: true, hora,
+                fechaInicial: seleccion?.inicio, fechaFinInicial: seleccion?.inicio })}
+              tiposPermiso={tiposSede}
+              onEquipo={usuarioId || !SALIDAS_EQUIPO ? null : () => setModal({ tipo: 'equipo', inicial: seleccion ? { fecha_inicio: seleccion.inicio, fecha_fin: seleccion.fin || seleccion.inicio } : null })} />
+          </div>
         )}
-        <YearCalendar anio={anio} onAnio={setAnio} datos={calendarioVisible} seleccion={seleccion} compacto
-          onSeleccion={soloLectura ? undefined : setSeleccion}
-          onDia={(f) => setModal({ tipo: 'dia', fecha: f })}
-          franjas={franjasVisibles} aniversario={verAnivs ? aniversario : null}
-          foco={foco} />
       </div>
 
       {lista && (
@@ -434,8 +586,8 @@ export default function MisVacaciones({ usuarioId }) {
           onClose={() => setModal(null)} onSaved={refrescar} />
       )}
       {modal?.tipo === 'perm' && (
-        <PermisoModal usuario={empleado} tipoInicial={modal.tipoPermiso} permiso={modal.item} fechaInicial={modal.fechaInicial}
-          tipos={tiposSede}
+        <PermisoModal usuario={empleado} tipoInicial={modal.tipoPermiso} permiso={modal.item} fechaInicial={modal.fechaInicial} fechaFija={!!modal.fechaFija} horaElegida={modal.hora || ''}
+          tipos={tiposSede} motivoInicial={modal.motivo || ''}
           fechaFinInicial={modal.fechaFinInicial}
           onClose={() => setModal(null)} onSaved={refrescar} />
       )}
@@ -460,85 +612,27 @@ export default function MisVacaciones({ usuarioId }) {
   )
 }
 
-/** Registros del año por categoría (clic: abre sus solicitudes) y leyenda de periodos y estados del calendario. */
-function PanelRegistros({ anio, registros, franjas, foco, onFoco, onAbrir, ocultos, onPeriodo, onTodosPeriodos, aniversario, miCumple,
-  verCumples = true, verAnivs = true, onEstimados, visible = () => true }) {
-  const algunoVisible = franjas.some((x) => !ocultos.includes(x.nombre))
-  // Solo las categorías con algo registrado en el año (vacaciones siempre)
-  const cats = Object.entries(CATEGORIAS).filter(([k]) => k !== 'consulta_medica' && k !== 'aniversario' && visible(k)
-    && (k === 'vacaciones' || (registros[k]?.dias || 0) > 0))
-  const texto = (k, r) => {
-    if (k === 'vacaciones' || k === 'home_office') return `${r.dias} día(s)${r.pendientes ? ` · ${r.pendientes} pend.` : ''}`
-    if (k === 'consulta') return `${r.dias} consulta(s)`
-    if (k === 'festivo') return `${r.dias} día(s)`
-    if (k === 'cumpleanos') return `${r.dias} fecha(s)`
-    if (k === 'equipo') return `${r.dias} solicitud(es)`
-    return `${r.dias} · ${num(r.horas)} h`
-  }
+/** Capas del calendario: una pastilla por categoría con su conteo del año (clic: la marca; doble clic: su lista). */
+function CapasRegistros({ registros, foco: focoCompleto, onFoco, onAbrir, periodoTxt = '' }) {
+  const foco = focoCompleto?.split(':')[0] || null
+  // Filtros del calendario: solo lo que aparece en el periodo que se está viendo (permisos incluidos), con icono y nombre
+  const capas = Object.entries(CATEGORIAS).filter(([k]) => !esPermisoCat(k) || ['festivo', 'cumpleanos', 'aniversario', 'equipo', 'descanso'].includes(k))
+  // Los tipos de permiso van juntos como «Permisos», después de home office
+  const iHO = capas.findIndex(([k]) => k === 'home_office')
+  capas.splice(iHO + 1, 0, ['permisos', PERMISO_CAPA])
+  const cats = capas.filter(([k]) => k !== 'consulta_medica' && (registros[k]?.dias || 0) > 0)
+    .map(([k, c]) => [k, k === 'cumpleanos' ? { ...c, label: 'Cumpleaños' } : k === 'aniversario' ? { ...c, label: 'Aniversarios' } : c])
   return (
-    <div className="registros">
-      <div className="registros-cab">
-        <b>Registros {anio}</b>
-        <span className="muted">Toca una para marcarla en el calendario</span>
-        {foco && <button type="button" className="btn btn-sm" onClick={() => onFoco(foco)}>Quitar marca</button>}
-        <button type="button" className="btn btn-sm" onClick={() => onAbrir('todas')}>Mis solicitudes</button>
-      </div>
+    <div className="mv-capas">
       {cats.map(([k, c]) => (
-        <div key={k} className="registro-fila">
-          <button type="button" className={`registro ${foco === k ? 'activo' : ''}`} aria-pressed={foco === k}
-            style={foco === k ? { borderColor: c.color, background: `${c.color}14` } : undefined}
-            onClick={() => (k === 'equipo' ? onAbrir(k) : onFoco(k))} onDoubleClick={() => onAbrir(k)}>
-            <span className="reg-icono" style={{ background: c.color }}><IconoCategoria cat={k} size={12} /></span>
-            <span>{c.label}</span>
-            <b>{texto(k, registros[k])}</b>
-          </button>
-          <button type="button" className="icon-btn plain" title={`Ver la lista: ${c.label}`} onClick={() => onAbrir(k)}>
-            <Eye size={14} />
-          </button>
-        </div>
+        <button key={k} type="button" className={`mv-capa ${foco === k ? 'activo' : ''} ${foco && foco !== k ? 'apagado' : ''}`}
+          style={{ '--c': c.color }} aria-pressed={foco === k}
+          title={k === 'equipo' ? `Ver la lista: ${c.label}` : `${foco === k ? 'Quitar el filtro de' : 'Ver solo'} ${c.label} · doble clic: ver la lista`}
+          onClick={() => (k === 'equipo' ? onAbrir(k) : onFoco(k))} onDoubleClick={() => onAbrir(k)}>
+          <IconoCategoria cat={k} size={14} /> {c.label}
+          <span className="mv-capa-n" aria-label={`${registros[k].dias} en total`}>{registros[k].dias}</span>
+        </button>
       ))}
-      <div className="registros-leyenda">
-        {franjas.map((x) => {
-          const oculto = ocultos.includes(x.nombre)
-          return (
-            <button key={x.desde} type="button" className={`ley-franja ${oculto ? 'oculto' : ''}`} style={{ '--franja': x.color }}
-              onClick={() => onPeriodo(x.nombre)} aria-pressed={!oculto}
-              title={`${oculto ? 'Mostrar' : 'Ocultar'} el color del ${x.nombre} · del ${fmtFecha(x.desde, false)}${x.hasta < '9999' ? ` al ${fmtFecha(x.hasta, false)}` : ' en adelante'}`}>
-              <i /> {x.nombre} {oculto ? <EyeOff size={11} /> : <Eye size={11} />}
-            </button>
-          )
-        })}
-        {franjas.length > 0 && (
-          <button type="button" className="ley-todos" onClick={() => onTodosPeriodos(!algunoVisible)}>
-            {algunoVisible ? 'Quitar colores de periodo' : 'Ver colores de periodo'}
-          </button>
-        )}
-        {aniversario && (onEstimados ? (
-          <button type="button" className={`ley-especial aniv ${verAnivs ? '' : 'oculto'}`} aria-pressed={verAnivs}
-            onClick={() => onEstimados('ver_aniversarios')}
-            title={`${aniversario.titulo}\n${verAnivs ? 'Ocultar' : 'Mostrar'} los aniversarios en tu calendario (el tuyo y los de tus compañeros)`}>
-            <IconoCategoria cat="aniversario" size={11} /> Aniversario {diaMes(aniversario.fecha)} {verAnivs ? <Eye size={11} /> : <EyeOff size={11} />}
-          </button>
-        ) : (
-          <span className="ley-especial aniv" title={aniversario.titulo}>
-            <IconoCategoria cat="aniversario" size={11} /> Aniversario {diaMes(aniversario.fecha)}
-          </span>
-        ))}
-        {miCumple && (onEstimados ? (
-          <button type="button" className={`ley-especial cumple ${verCumples ? '' : 'oculto'}`} aria-pressed={verCumples}
-            onClick={() => onEstimados('ver_cumpleanos')}
-            title={`${verCumples ? 'Ocultar' : 'Mostrar'} los cumpleaños en tu calendario (el tuyo y los de tus compañeros)`}>
-            <IconoCategoria cat="cumpleanos" size={11} /> Tu cumpleaños {diaMes(miCumple.fecha)} {verCumples ? <Eye size={11} /> : <EyeOff size={11} />}
-          </button>
-        ) : (
-          <span className="ley-especial cumple"><IconoCategoria cat="cumpleanos" size={11} /> Tu cumpleaños {diaMes(miCumple.fecha)}</span>
-        ))}
-        <span className="ley-estados">
-          <i style={estiloEvento('vacaciones', 'validado')}>A</i> Aprobado
-          <i style={estiloEvento('vacaciones', 'solicitado')}>P</i> Pendiente
-          <i style={estiloEvento('vacaciones', 'borrador')}>B</i> Borrador
-        </span>
-      </div>
     </div>
   )
 }
@@ -563,14 +657,16 @@ function ListaSolicitudes({ categoria, anio, vacaciones, permisos, consultas, eq
       .sort((a, b) => b.orden.localeCompare(a.orden))
   }, [vacaciones, permisos, consultas, equipos, estado, cat, soloAnio, anio])
 
-  if (cat === 'cumpleanos') {
+  if (cat === 'cumpleanos' || cat === 'aniversario') {
     const hoy = hoyISO()
+    const titulo = cat === 'aniversario' ? 'Aniversarios' : 'Cumpleaños'
+    cumpleanos = cumpleanos.filter((c) => (c.tipo === 'aniversario') === (cat === 'aniversario'))
     const proximo = cumpleanos.find((c) => c.fecha >= hoy)
     return (
-      <Modal titulo={`Cumpleaños y aniversarios ${anio}`} onClose={onClose}
+      <Modal titulo={`${titulo} ${anio}`} onClose={onClose}
         pie={<><a className="btn" href="/cumpleanos">Preferencias</a><button className="btn" onClick={onClose}>Cerrar</button></>}>
-        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>Cumpleaños y aniversarios del personal de tu sede.</p>
-        {cumpleanos.length === 0 && <div className="muted">Aún no hay cumpleaños ni aniversarios que mostrar.</div>}
+        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>{titulo} del personal de tu sede.</p>
+        {cumpleanos.length === 0 && <div className="muted">Aún no hay {titulo.toLowerCase()} que mostrar.</div>}
         <div className="lista-cumples">
           {cumpleanos.map((c) => (
             <div key={`${c.tipo}-${c.usuario_id}`} className={`cumple-fila ${c.fecha === hoy ? 'hoy' : ''} ${c === proximo && c.fecha !== hoy ? 'proximo' : ''}`}>
@@ -685,86 +781,6 @@ function ListaSolicitudes({ categoria, anio, vacaciones, permisos, consultas, eq
         ))}
       </div>
     </Modal>
-  )
-}
-
-function BarraSeleccion({ seleccion, calc, periodos, periodoId, onPeriodo, hayGeneral, diasGeneral, maxDias, fechaMax, onLimpiar,
-  homeOffice = true, permisos = true, permisoPorDias = false,
-  onVacaciones, onPermiso, onHomeOffice, onNuevaVacacion, onNuevoPermiso, onEquipo }) {
-  // Periodo del que se tomarán los días (General: primero el más antiguo)
-  const selectorPeriodo = periodos.length > 0 && (
-    <div className="sel-periodos" role="radiogroup" aria-label="Periodo vacacional">
-      {hayGeneral && (
-        <button type="button" role="radio" aria-checked={periodoId === 'general'}
-          className={`sel-periodo ${periodoId === 'general' ? 'activo' : ''}`} style={{ '--c': 'var(--primary)' }}
-          onClick={() => onPeriodo('general')} title="Suma tus periodos y descuenta primero los días del más antiguo">
-          <i /> General · {num(diasGeneral)} d
-        </button>
-      )}
-      {periodos.map((p) => (
-        <button key={p.id} type="button" role="radio" aria-checked={p.id === periodoId}
-          className={`sel-periodo ${p.id === periodoId ? 'activo' : ''}`} style={{ '--c': colorPeriodo(p) }}
-          onClick={() => onPeriodo(p.id)} title={`Vence el ${fmtFecha(p.fecha_vencimiento, false)}`}>
-          <i /> {p.nombre} · {num(p.dias_disponible)} d
-        </button>
-      ))}
-    </div>
-  )
-  if (!seleccion) {
-    return (
-      <div className="barra-sel vacia">
-        <MousePointerClick size={16} />
-        <span>Marca en el calendario el <b>primer</b> y el <b>último</b> día que necesitas. Clic derecho en un día para ver qué hay.</span>
-        <div className="espacio" />
-        {selectorPeriodo}
-        <span className="acciones-rapidas">
-          {onNuevaVacacion && <button className="btn btn-sm btn-primary" onClick={onNuevaVacacion}><TreePalm size={14} /> Pedir vacaciones</button>}
-          {permisos && <button className="btn btn-sm" onClick={onNuevoPermiso}><Clock size={14} /> Pedir permiso</button>}
-          {onEquipo && <button className="btn btn-sm" onClick={onEquipo}><Laptop size={14} /> Salida de equipo</button>}
-        </span>
-      </div>
-    )
-  }
-  const general = periodoId === 'general'
-  const periodoSel = periodos.find((p) => p.id === periodoId)
-  const sinSaldo = !periodoSel && !general
-  const reparto = calc?.reparto || []
-  const fin = seleccion.fin || seleccion.inicio
-  const naturales = Math.round((parseISO(fin) - parseISO(seleccion.inicio)) / 864e5) + 1
-  const unDia = naturales === 1
-  // Tope solo para vacaciones: días disponibles del periodo y fecha de vencimiento
-  const excede = seleccion.fin && calc && maxDias !== null && calc.dias_habiles > Math.floor(maxDias + 1e-6)
-    ? `Para vacaciones tienes máximo ${Math.floor(maxDias + 1e-6)} días laborales`
-    : seleccion.fin && fechaMax && fin > fechaMax ? `Para vacaciones, a más tardar el ${fmtFecha(fechaMax, false)}` : null
-  const errorVac = excede || calc?.errores[0]
-  return (
-    <div className="barra-sel con-seleccion">
-      <b>{fmtFecha(seleccion.inicio)}{!unDia && ` → ${fmtFecha(fin)}`}</b>
-      <span className="muted">
-        {!seleccion.fin
-          ? `Elige el último día…${maxDias ? ` (vacaciones: máximo ${Math.floor(maxDias + 1e-6)} días laborales${general ? ' entre tus periodos' : ` del ${periodoSel?.nombre}`}${fechaMax ? `, a más tardar el ${fmtFecha(fechaMax, false)}` : ''})` : ''}`
-          : `${naturales} día(s) naturales`}
-        {calc && seleccion.fin && ` · ${calc.dias_habiles} laborales`}
-        {reparto.length > 1 && ` (${reparto.map((t) => `${t.dias} del ${t.periodo_nombre}`).join(' + ')})`}
-      </span>
-      {seleccion.fin && errorVac && (
-        <span style={{ color: 'var(--danger)', fontSize: 12 }}>{errorVac}</span>
-      )}
-      <div className="espacio" />
-      {selectorPeriodo}
-      <button className="btn btn-sm btn-primary" onClick={onVacaciones}
-        disabled={!seleccion.fin || !calc || !!errorVac || sinSaldo}
-        title={sinSaldo ? 'No tienes días de vacaciones disponibles' : errorVac}>
-        <TreePalm size={14} /> Solicitar vacaciones
-      </button>
-      {homeOffice && <button className="btn btn-sm" onClick={onHomeOffice} disabled={!seleccion.fin}><Laptop size={14} /> Home office</button>}
-      {permisos && <button className="btn btn-sm" onClick={onPermiso}
-        title={unDia ? undefined : 'Un permiso por cada día laboral seleccionado'}><Clock size={14} /> Solicitar permiso</button>}
-      {onEquipo && <button className="btn btn-sm" onClick={onEquipo} disabled={!seleccion.fin}
-        title="Sacar un equipo de cómputo de la empresa en estas fechas"><Laptop size={14} /> Salida de equipo</button>}
-      <button className="icon-btn plain" title="Cancelar selección (Esc)" onClick={onLimpiar}><X size={16} /></button>
-      <kbd className="tecla" title="Presiona Esc para cancelar la selección">Esc</kbd>
-    </div>
   )
 }
 

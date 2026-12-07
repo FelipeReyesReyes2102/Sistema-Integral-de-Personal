@@ -54,7 +54,9 @@ def test_lote_se_aprueba_y_rechaza_una_sola_vez():
             "tipo_nomina": "reposicion", "enviar": True, "firma": FIRMA}
     lunes = lunes_en(14)
     _borrar("ana@empresa.com", lunes, lunes + timedelta(days=6))
-    r = ana.post("/api/permisos/varios", json={**base, "fecha": str(lunes), "fecha_fin": str(lunes + timedelta(days=4))})
+    # Del primer al último día laboral de la semana (el lunes puede ser festivo)
+    ini, fin = rango_laboral(ana, lunes, lunes + timedelta(days=4))
+    r = ana.post("/api/permisos/varios", json={**base, "fecha": ini, "fecha_fin": fin})
     assert r.status_code == 201, r.text
     creados = r.json()
     n = len(creados)

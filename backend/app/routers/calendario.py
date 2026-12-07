@@ -1,5 +1,5 @@
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_, select
@@ -99,6 +99,104 @@ def _cumpleanos(db: Session, anio: int, yo: Usuario, con_cumpleanos: bool) -> li
             res.append({**base, "fecha": _fecha_en(anio, u.fecha_ingreso).isoformat(), "tipo": "aniversario",
                         "anios": anio - u.fecha_ingreso.year})
     return sorted(res, key=lambda c: (c["fecha"], c["nombre"]))
+
+
+def _calendario_de_personas(db: Session, user: Usuario, anio: int, miembros: list[Usuario], jefe: int | None = None,
+                            con_salud: bool = False, detalle_clinico: bool = False) -> dict:
+    """Calendario del año de varias personas para verlas en el mismo calendario de «Mis vacaciones»: vacaciones,
+    permisos y home office (y con `con_salud`, consultas e incapacidades), su cumpleaños (solo día y mes) y su
+    aniversario, sus días de descanso según su turno y los festivos de su sede. Los descansos y festivos generales
+    son los de quien consulta."""
+    desde, hasta = date(anio, 1, 1), date(anio, 12, 31)
+    ciclo = ciclo_de(user)
+    no_laborables, d = [], desde
+    while d <= hasta:
+        if not ciclo.es_laboral(d):
+            no_laborables.append(d.isoformat())
+        d += timedelta(days=1)
+    personas, vacaciones, permisos, consultas, incapacidades, cumpleanos = [], [], [], [], [], []
+    con_cumpleanos = user.sede is None or user.sede.modulo_cumpleanos
+    festivos_sede: dict[int | None, list[dict]] = {}
+    for u in miembros:
+        # Su cumpleaños (solo día y mes, nunca el año ni la edad) y su aniversario en la empresa
+        if con_cumpleanos and u.fecha_nacimiento:
+            cumpleanos.append({"fecha": _fecha_en(anio, u.fecha_nacimiento).isoformat(), "tipo": "cumpleanos",
+                               "usuario_id": u.id, "nombre": u.nombre})
+        if u.fecha_ingreso and u.fecha_ingreso.year < anio:
+            cumpleanos.append({"fecha": _fecha_en(anio, u.fecha_ingreso).isoformat(), "tipo": "aniversario",
+                               "usuario_id": u.id, "nombre": u.nombre, "anios": anio - u.fecha_ingreso.year})
+        # Sus días de descanso (cada quien con su turno o ciclo) y los festivos de su sede
+        ciclo_u, descansos, d = ciclo_de(u), [], desde
+        while d <= hasta:
+            if not ciclo_u.es_laboral(d):
+                descansos.append(d.isoformat())
+            d += timedelta(days=1)
+        if u.sede_id not in festivos_sede:
+            festivos_sede[u.sede_id] = [{"fecha": f.fecha.isoformat(), "nombre": f.nombre}
+                                        for f in db.scalars(consulta_festivos(u, desde, hasta))]
+        personas.append({"id": u.id, "nombre": u.nombre, "tiene_foto": u.foto_tipo is not None, "puesto": u.puesto,
+                         "rol": u.rol, "grupo": u.grupo.nombre if u.grupo else None,
+                         "no_laborables": descansos, "festivos": festivos_sede[u.sede_id], "es_jefe": u.id == jefe})
+        for f, v in _dias_vacaciones(db, u, desde, hasta).items():
+            vacaciones.append({"fecha": f, "usuario_id": u.id, **v})
+        for pm in _permisos_por_dia(db, u, desde, hasta):
+            permisos.append({**pm, "usuario_id": u.id})
+        if con_salud:
+            for c in _consultas(db, u, desde, hasta, detalle_clinico):  # el jefe solo ve que hubo consulta y su horario
+                consultas.append({**c, "usuario_id": u.id})
+            for inc in _incapacidades(db, u, desde, hasta):
+                incapacidades.append({**inc, "usuario_id": u.id})
+    return {
+        "anio": anio,
+        "festivos": [{"fecha": f.fecha.isoformat(), "nombre": f.nombre} for f in db.scalars(consulta_festivos(user, desde, hasta))],
+        "no_laborables": no_laborables,
+        "personas": personas,
+        "vacaciones": vacaciones,
+        "permisos": permisos,
+        "consultas": consultas,
+        "incapacidades": incapacidades,
+        "cumpleanos": cumpleanos,
+    }
+
+
+@router.get("/calendario/mi-equipo")
+def calendario_mi_equipo(anio: int, jefe_id: int | None = None, db: Session = Depends(get_db),
+                         user: Usuario = Depends(require_jefe)):
+    """Todo mi equipo en el calendario de «Mis vacaciones»: el jefe primero, con sus propios días, y su personal."""
+    jefe = user.id
+    if jefe_id and es_admin(user) and (j := db.get(Usuario, jefe_id)) and admin_permite(user, j.sede_id):
+        jefe = jefe_id
+    a_cargo = or_(Usuario.jefe_id == jefe, Usuario.id.in_(del_grupo(jefe)))
+    miembros = [db.get(Usuario, jefe)] + [u for u in db.scalars(
+        select(Usuario).where(a_cargo, Usuario.activo.is_(True)).order_by(Usuario.nombre)) if u.id != jefe]
+    return _calendario_de_personas(db, user, anio, miembros, jefe=jefe)
+
+
+@router.get("/calendario/general")
+def calendario_general(anio: int, grupo_id: int | None = None, rol: str | None = None, q: str | None = None,
+                       todos: bool = False,
+                       db: Session = Depends(get_db), user: Usuario = Depends(require_jefe), alc: Alcance = Depends(alcance)):
+    """Calendario general del año (mismo diseño que «Mis vacaciones»). Por omisión, el equipo de quien consulta (él
+    primero); con `todos`, GH, Gerencia GH y el super administrador ven a todo el personal de sus sedes. Incluye
+    consultas e incapacidades (sin detalle clínico salvo para GH)."""
+    admin = es_admin(user)
+    todos = todos and admin
+    alcance_personal = alc.filtro(Usuario.sede_id) if todos else or_(Usuario.jefe_id == user.id, Usuario.id.in_(del_grupo(user.id)))
+    stmt = select(Usuario).where(Usuario.activo.is_(True), alcance_personal).order_by(Usuario.nombre)
+    if grupo_id:
+        stmt = stmt.where(Usuario.grupo_id == grupo_id)
+    if rol:
+        stmt = stmt.where(Usuario.rol == rol)
+    if q:
+        stmt = stmt.where(Usuario.nombre.ilike(f"%{q.strip()}%"))
+    miembros = list(db.scalars(stmt))
+    jefe = None
+    if not todos and not (grupo_id or rol or q):
+        jefe = user.id  # el jefe va primero, como en «Todo mi equipo»
+        miembros = [user] + [u for u in miembros if u.id != user.id]
+    datos = _calendario_de_personas(db, user, anio, miembros, jefe=jefe, con_salud=True, detalle_clinico=admin)
+    datos["solo_equipo"] = not todos
+    return datos
 
 
 @router.get("/calendario")
@@ -207,9 +305,12 @@ def resumen_permisos(anio: int | None = None, db: Session = Depends(get_db), use
 
 
 @router.get("/pendientes")
-def pendientes(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user),
-               alc: Alcance = Depends(alcance)):
-    """Solicitudes por aprobar: las asignadas a mí como jefe y, si soy administrador, todas las de mis sedes."""
+def pendientes(vistas_desde: datetime | None = None, db: Session = Depends(get_db),
+               user: Usuario = Depends(get_current_user), alc: Alcance = Depends(alcance)):
+    """Solicitudes por aprobar: las asignadas a mí como jefe y, si soy administrador, todas las de mis sedes.
+    Con `vistas_desde`, además `mis_cambios`: cuántas de mis propias solicitudes se aprobaron, rechazaron o aprobó
+    el jefe desde entonces (un permiso de varios días cuenta una vez). `ahora` es la hora del servidor para guardarla
+    como la última vez que las vi."""
     def contar(modelo, extra=()):
         q = select(func.count(modelo.id)).where(modelo.estado == SOLICITADO, *extra)
         return db.scalar(q) or 0
@@ -222,13 +323,27 @@ def pendientes(db: Session = Depends(get_db), user: Usuario = Depends(get_curren
     mias_i = (or_(Incapacidad.aprobador_id == user.id, Incapacidad.usuario_id.in_(del_grupo(user.id))),
               Incapacidad.usuario_id != user.id)
     res = {"vacaciones": contar(SolicitudVacaciones, mias), "permisos": contar(Permiso, mias_p),
-           "incapacidades": contar(Incapacidad, mias_i)}
+           "incapacidades": contar(Incapacidad, mias_i), "ahora": datetime.now().isoformat(timespec="seconds")}
+    if vistas_desde:
+        desde = vistas_desde.replace(tzinfo=None)
+        def cambios(modelo, clave):
+            cambio = [modelo.fecha_revision > desde]
+            if hasattr(modelo, "fecha_aprobado_jefe"):
+                cambio.append(modelo.fecha_aprobado_jefe > desde)
+            return db.scalar(select(func.count(func.distinct(clave))).where(modelo.usuario_id == user.id, or_(*cambio))) or 0
+        res["mis_cambios"] = (cambios(SolicitudVacaciones, SolicitudVacaciones.id)
+                              + cambios(Permiso, func.coalesce(Permiso.lote, Permiso.id))
+                              + cambios(Incapacidad, Incapacidad.id))
     # Accesos negados en Teams sin motivo: el jefe debe capturarlo en SIP-O
     res["motivos_pendientes"] = db.scalar(select(func.count(Permiso.id)).where(
         Permiso.estado == RECHAZADO, Permiso.motivo_rechazo_pendiente.is_(True), Permiso.revisado_por_id == user.id)) or 0
     from .equipos import pendientes as pendientes_equipos
     res.update(pendientes_equipos(db, user))
-    res["total"] = res["vacaciones"] + res["permisos"] + res["incapacidades"] + res["equipos"] + res["motivos_pendientes"]
+    # Cancelaciones de solicitudes ya aprobadas que me toca autorizar
+    from .cancelaciones import contar as contar_cancelaciones
+    res["cancelaciones"] = contar_cancelaciones(db, user, alc if es_admin(user) else None)
+    res["total"] = (res["vacaciones"] + res["permisos"] + res["incapacidades"] + res["equipos"] + res["motivos_pendientes"]
+                    + res["cancelaciones"])
     if es_admin(user):
         de_sede = lambda m: (m.usuario_id.in_(select(Usuario.id).where(alc.filtro(Usuario.sede_id))),)  # noqa: E731
         res["todas_vacaciones"] = contar(SolicitudVacaciones, de_sede(SolicitudVacaciones))
@@ -236,7 +351,7 @@ def pendientes(db: Session = Depends(get_db), user: Usuario = Depends(get_curren
         res["todas_incapacidades"] = contar(Incapacidad, de_sede(Incapacidad))
         res["todas"] = res["todas_vacaciones"] + res["todas_permisos"] + res["todas_incapacidades"]
         from .equipos import pendientes as _pend_eq
-        res["todas"] += _pend_eq(db, user).get("todas_equipos", 0)
+        res["todas"] += _pend_eq(db, user).get("todas_equipos", 0) + res["cancelaciones"]
     return res
 
 

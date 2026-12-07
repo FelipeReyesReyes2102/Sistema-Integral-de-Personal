@@ -4,7 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import reglas, vacaciones_avisos
+from .. import cancelaciones, reglas, vacaciones_avisos
 from ..database import get_db
 from ..models import (
     BORRADOR, CANCELADO, RECHAZADO, ROL_ADMIN, SOLICITADO, VALIDADO, PeriodoVacaciones, SolicitudVacaciones,
@@ -13,7 +13,7 @@ from ..models import (
 from ..models import ROLES_ADMIN, es_admin, solicita_vacaciones  # noqa: F401
 from ..models import Festivo
 from ..schemas import (
-    CalculoIn, CalculoOut, DiaExcluido, DiasLaboralesIn, DiasLaboralesOut, RechazoIn,
+    CalculoIn, CalculoOut, CancelarIn, DiaExcluido, DiasLaboralesIn, DiasLaboralesOut, RechazoIn,
     TramoPeriodo, VacacionesIn,
     VacacionesOut,
 )
@@ -37,10 +37,20 @@ def _out(s: SolicitudVacaciones) -> VacacionesOut:
     o.tiene_firma = bool(s.firma)
     o.aprobado_jefe_nombre = s.aprobado_jefe.nombre if s.aprobado_jefe else None
     o.falta_gh = s.estado == SOLICITADO and s.aprobado_jefe_id is not None
+    o.cancelacion_aprobador_nombre = s.cancelacion_aprobador.nombre if s.cancelacion_aprobador else None
     return o
 
 
 FALTA_FIRMA = "Firma la solicitud para poder enviarla."
+
+
+def _choca_home_office(db: Session, usuario_id: int, inicio: date, fin: date) -> bool:
+    """Un día con home office vigente no puede ser también de vacaciones."""
+    from sqlalchemy import func
+    from ..models import ESTADOS_ACTIVOS, PERMISO_HOME_OFFICE, Permiso
+    return db.scalar(select(Permiso.id).where(
+        Permiso.usuario_id == usuario_id, Permiso.tipo == PERMISO_HOME_OFFICE, Permiso.estado.in_(ESTADOS_ACTIVOS),
+        Permiso.fecha <= fin, func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= inicio).limit(1)) is not None
 
 
 def _destino(db: Session, user: Usuario, usuario_id: int | None) -> Usuario:
@@ -88,6 +98,8 @@ def _calcular(db: Session, empleado: Usuario, actor: Usuario, periodo_id: int, i
     )
     if fin >= inicio and hay_traslape(db, empleado.id, inicio, fin, excluir_id):
         res.errores.append("Ya tienes otra solicitud de vacaciones que se cruza con esas fechas.")
+    if fin >= inicio and _choca_home_office(db, empleado.id, inicio, fin):
+        res.errores.append("Ya tienes home office en alguno de esos días; cancélalo antes de pedir vacaciones.")
     if fin >= inicio:
         res.errores[:0] = reglas.extremos_no_laborales(inicio, fin, ciclo_de(empleado), festivos_de(db, empleado, inicio, fin))
     if jornada.usa_ciclo_grupo and empleado.grupo is None:
@@ -413,9 +425,17 @@ def firma(sid: int, db: Session = Depends(get_db), user: Usuario = Depends(get_c
 
 
 @router.post("/{sid}/cancelar", response_model=VacacionesOut)
-def cancelar(sid: int, tareas: BackgroundTasks, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
+def cancelar(sid: int, tareas: BackgroundTasks, data: CancelarIn | None = None, db: Session = Depends(get_db),
+             user: Usuario = Depends(get_current_user)):
     s = _obtener(db, sid, user)
     propia = s.usuario_id == user.id
+    # Ya aprobada y propia: se pide la cancelación y la autoriza su aprobador (o un sustituto)
+    if propia and s.estado == VALIDADO:
+        if s.fecha_inicio <= hoy_de(s.usuario):
+            raise HTTPException(400, "Estas vacaciones ya empezaron; para cancelarlas contacta a tu jefe o a GH")
+        cancelaciones.solicitar(db, s, user, data.aprobador_id if data else None, data.motivo if data else None)
+        db.commit()
+        return _out(s)
     if propia or es_admin(user):
         permitido = {BORRADOR, SOLICITADO}
         # GH cancela aprobadas; el empleado también, mientras todavía no empiecen

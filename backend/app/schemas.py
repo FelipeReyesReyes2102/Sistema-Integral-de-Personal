@@ -267,6 +267,11 @@ class MiembroEquipoOut(BaseModel):
     pendientes_por_aprobar: int = 0
     proximas_vacaciones: date | None = None
     de_vacaciones_hoy: bool = False
+    # Del año consultado (`anio`): permisos (sin home office) y home office, por aprobar y tomados (días)
+    permisos_por_aprobar: int = 0
+    permisos_tomados: int = 0
+    home_office_por_aprobar: int = 0
+    home_office_tomados: int = 0
 
 
 class EmpleadoMicrosoftOut(BaseModel):
@@ -455,6 +460,16 @@ class VacacionesOut(ORM):
     aprobado_jefe_nombre: str | None = None
     fecha_aprobado_jefe: datetime | None = None
     falta_gh: bool = False
+    cancelacion_solicitada: datetime | None = None   # pidió cancelar una solicitud ya aprobada
+    cancelacion_aprobador_id: int | None = None
+    cancelacion_aprobador_nombre: str | None = None
+    cancelacion_motivo: str | None = None
+
+
+class CancelarIn(BaseModel):
+    """Cancelar una solicitud ya aprobada: quién autoriza (vacío = quien la tenía asignada) y por qué."""
+    aprobador_id: int | None = None
+    motivo: str | None = Field(default=None, max_length=500)
 
 
 class TipoPermisoIn(BaseModel):
@@ -579,6 +594,10 @@ class PermisoOut(ORM):
     paso_actual: str | None = None
     lote: int | None = None
     lote_fechas: list[date] = []  # días del lote (solo en el principal)
+    cancelacion_solicitada: datetime | None = None   # pidió cancelar una solicitud ya aprobada
+    cancelacion_aprobador_id: int | None = None
+    cancelacion_aprobador_nombre: str | None = None
+    cancelacion_motivo: str | None = None
 
 
 class ValidarPermisoIn(BaseModel):

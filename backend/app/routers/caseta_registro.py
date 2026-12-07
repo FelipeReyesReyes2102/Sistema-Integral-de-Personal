@@ -30,8 +30,10 @@ from .caseta import _persona, _sedes, pasos_permiso, movimientos_permiso, permis
 
 router = APIRouter(prefix="/api/caseta", tags=["caseta"])
 
-PREFIJO_QR = "SIPO-E2"      # QR con el número de nómina (sin datos personales) y una firma
-PREFIJO_QR_ANTERIOR = "SIPO-E1"  # gafetes anteriores: id interno y firma; se siguen aceptando
+# El QR es solo el número de nómina a 4 dígitos (p. ej. 0183), para que lo lea la app de caseta.
+# Los gafetes impresos antes se siguen aceptando:
+PREFIJO_QR = "SIPO-E2"      # número de nómina y una firma
+PREFIJO_QR_ANTERIOR = "SIPO-E1"  # id interno y firma
 TOLERANCIA_DEFECTO = 15  # minutos; cada sede configura las suyas en su política (GH)
 DOBLE_ESCANEO = timedelta(seconds=60)
 DESHACER = timedelta(minutes=10)     # caseta puede deshacer su propio registro por un toque equivocado
@@ -46,14 +48,18 @@ def _firma(prefijo: str, valor) -> str:
 
 
 def codigo_qr(numero_empleado: str) -> str:
-    """Contenido del QR: solo el número de nómina y una firma, para que nadie pueda fabricar el QR de otra persona
-    con solo conocer su número (p. ej. SIPO-E2.0222.<firma>)."""
-    return f"{PREFIJO_QR}.{numero_empleado}.{_firma(PREFIJO_QR, numero_empleado)}"
+    """Contenido del QR: el número de nómina con al menos 4 dígitos (183 -> 0183)."""
+    n = (numero_empleado or "").strip()
+    return n.zfill(4) if n.isdigit() else n
 
 
 def leer_qr(db: Session, codigo: str) -> int | None:
-    """Id del empleado del QR si la firma es válida (acepta también los QR anteriores con el id interno)."""
+    """Id del empleado del QR: el número de nómina (con o sin ceros a la izquierda) o, en los gafetes anteriores,
+    el código firmado con la nómina o con el id interno."""
     codigo = (codigo or "").strip()
+    if codigo.isdigit():
+        return (db.scalar(select(Usuario.id).where(Usuario.numero_empleado == codigo))
+                or db.scalar(select(Usuario.id).where(func.ltrim(Usuario.numero_empleado, "0") == (codigo.lstrip("0") or "0")).limit(1)))
     prefijo, _, resto = codigo.partition(".")
     valor, _, firma = resto.rpartition(".")
     if not valor or not firma or not hmac.compare_digest(firma, _firma(prefijo, valor)):

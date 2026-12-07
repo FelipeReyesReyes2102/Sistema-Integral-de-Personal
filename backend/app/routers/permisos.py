@@ -5,14 +5,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-from .. import correo, flujos, horarios, lotes, reglas, tipos_permiso
+from .. import cancelaciones, correo, flujos, horarios, lotes, reglas, tipos_permiso
 from ..database import get_db
 from ..models import (
     BORRADOR, CANCELADO, ESTADOS_ACTIVOS, PERMISO_CONSULTA_MEDICA, PERMISO_HOME_OFFICE, RECHAZADO, ROL_ADMIN,
     SOLICITADO, VALIDADO, Permiso, SolicitudVacaciones, Usuario,
 )
 from ..models import ROLES_ADMIN, es_admin, solicita_vacaciones  # noqa: F401
-from ..schemas import MotivoRechazoIn, PasoOut, PermisoIn, PermisoOut, RechazoIn, ValidarPermisoIn
+from ..schemas import CancelarIn, MotivoRechazoIn, PasoOut, PermisoIn, PermisoOut, RechazoIn, ValidarPermisoIn
 from ..security import get_current_user
 from ..sedes import Alcance, admin_permite, alcance, hoy_de
 from ..services import (
@@ -47,6 +47,7 @@ def _out(p: Permiso) -> PermisoOut:
                        aprobador_nombre=x.usuario.nombre if x.usuario else None) for x in p.pasos]
     paso = flujos.actual(p) if p.estado == SOLICITADO else None
     o.paso_actual = paso.etiqueta if paso else None
+    o.cancelacion_aprobador_nombre = p.cancelacion_aprobador.nombre if p.cancelacion_aprobador else None
     return o
 
 
@@ -326,8 +327,16 @@ def firma(pid: int, db: Session = Depends(get_db), user: Usuario = Depends(get_c
 
 
 @router.post("/{pid}/cancelar", response_model=PermisoOut)
-def cancelar(pid: int, tareas: BackgroundTasks, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
+def cancelar(pid: int, tareas: BackgroundTasks, data: CancelarIn | None = None, db: Session = Depends(get_db),
+             user: Usuario = Depends(get_current_user)):
     p = _obtener(db, pid, user)
+    # Ya aprobado y propio: se pide la cancelación y la autoriza su aprobador (o un sustituto)
+    if p.usuario_id == user.id and p.estado == VALIDADO:
+        if (p.fecha_fin or p.fecha) < hoy_de(p.usuario):
+            raise HTTPException(400, "Este permiso ya pasó; ya no se puede cancelar")
+        cancelaciones.solicitar(db, p, user, data.aprobador_id if data else None, data.motivo if data else None)
+        db.commit()
+        return _out(p)
     if p.usuario_id == user.id or es_admin(user):
         permitido = {BORRADOR, SOLICITADO} | ({VALIDADO} if es_admin(user) else set())
     elif puede_revisar(user, p):

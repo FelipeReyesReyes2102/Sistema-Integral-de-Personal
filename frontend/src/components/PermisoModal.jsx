@@ -23,7 +23,7 @@ const TITULOS = {
 
 /** Permisos de salida o ingreso (formato O-tek): los tipos base y los que agregue GH en la sede (por horas o por días). */
 export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinInicial, usuario, permiso, onClose, onSaved,
-  tipos: tiposProp = null }) {
+  tipos: tiposProp = null, motivoInicial = '', fechaFija = false, horaElegida = '' }) {
   const [tiposSede, setTiposSede] = useState(tiposProp)
   const [uso, setUso] = useState(null)
   const [turno, setTurno] = useState(null)
@@ -32,9 +32,9 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
     tipo: permiso?.tipo || tipoInicial,
     fecha: permiso?.fecha || fechaInicial || hoyISO(),
     fecha_fin: permiso?.fecha_fin || fechaFinInicial || fechaInicial || hoyISO(),
-    hora_inicio: hhmm(permiso?.hora_inicio) || '',
-    hora_fin: hhmm(permiso?.hora_fin) || '',
-    motivo: permiso?.motivo || '',
+    hora_inicio: hhmm(permiso?.hora_inicio) || (tipoInicial === 'salida_temprana' ? horaElegida : ''),
+    hora_fin: hhmm(permiso?.hora_fin) || (tipoInicial === 'llegada_tarde' ? horaElegida : ''),
+    motivo: permiso?.motivo || motivoInicial,
     departamento: permiso?.departamento || usuario?.departamento || '',
     tipo_nomina: permiso?.tipo_nomina || '',
     aprobador_id: permiso?.aprobador_id || null,
@@ -69,8 +69,10 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
   // Prellenar con el horario del turno según el tipo
   useEffect(() => {
     if (!turno || permiso) return
-    if (form.tipo === 'llegada_tarde') setForm((f) => ({ ...f, hora_inicio: hhmm(turno.hora_entrada), hora_fin: '' }))
-    if (form.tipo === 'salida_temprana') setForm((f) => ({ ...f, hora_inicio: '', hora_fin: hhmm(turno.hora_salida) }))
+    // Conserva la hora que ya se indicó en el panel del calendario
+    const propia = form.tipo === tipoInicial ? horaElegida : ''
+    if (form.tipo === 'llegada_tarde') setForm((f) => ({ ...f, hora_inicio: hhmm(turno.hora_entrada), hora_fin: propia }))
+    if (form.tipo === 'salida_temprana') setForm((f) => ({ ...f, hora_inicio: propia, hora_fin: hhmm(turno.hora_salida) }))
   }, [form.tipo, turno])
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
@@ -88,7 +90,7 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
     && (esHO ? form.fecha_fin >= form.fecha : form.hora_inicio && form.hora_fin && (!pideNomina || form.tipo_nomina))
   const naturales = form.fecha && form.fecha_fin ? Math.round((new Date(form.fecha_fin) - new Date(form.fecha)) / 864e5) + 1 : 0
   // Permiso por horas en varios días: al crear se puede indicar "hasta" y se genera uno por cada día laboral
-  const varios = !esHO && !permiso && form.fecha_fin > form.fecha
+  const varios = !fechaFija && !esHO && !permiso && form.fecha_fin > form.fecha
 
   // Cuánto lleva usado del límite del tipo (mes, año o en total)
   useEffect(() => {
@@ -103,7 +105,7 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
     const body = {
       ...form, enviar, usuario_id: usuario?.id, firma,
       tipo_nomina: pideNomina ? form.tipo_nomina || null : null,
-      fecha_fin: esHO || varios ? form.fecha_fin : null,
+      fecha_fin: fechaFija ? (esHO ? form.fecha : null) : esHO || varios ? form.fecha_fin : null,
       hora_inicio: esHO ? null : form.hora_inicio || null,
       hora_fin: esHO ? null : form.hora_fin || null,
     }
@@ -135,6 +137,12 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
         <button className="btn btn-sm" disabled={!form.tipo || (!esHO && (!form.hora_inicio || !form.hora_fin)) || guardando}
           onClick={() => guardar(false)}>Guardar borrador</button>
       }>
+      {fechaFija ? (
+        // Tipo y día ya elegidos en el calendario: un permiso por día
+        <Campo label="Día" full>
+          <div className="fo-fijo">{fmtFecha(form.fecha)}</div>
+        </Campo>
+      ) : (<>
       <Campo label="Tipo de permiso" requerido full>
         <select value={form.tipo} onChange={set('tipo')}>
           <option value="">Selecciona…</option>
@@ -151,11 +159,12 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
           <input type="date" value={form.fecha_fin} min={form.fecha} onChange={set('fecha_fin')} />
         </Campo>
       )}
-      {esHO ? (
+      </>)}
+      {esHO ? (fechaFija ? null : (
         <Campo label="Hasta" requerido ayuda={naturales > 0 ? `${naturales} día(s) naturales; solo cuentan tus días laborales.` : null}>
           <input type="date" value={form.fecha_fin} min={form.fecha} onChange={set('fecha_fin')} />
         </Campo>
-      ) : (
+      )) : (
         <Campo label="Horario" requerido
           ayuda={turno ? `Horario ese día: ${hhmm(turno.hora_entrada)} - ${hhmm(turno.hora_salida)}${turno.especial ? ` (${turno.especial})` : ''}` : null}>
           <div className="fo-horas">

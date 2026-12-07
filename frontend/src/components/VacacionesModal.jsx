@@ -18,7 +18,7 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
     periodo_id: periodoInicial,
     fecha_inicio: solicitud?.fecha_inicio || inicial?.fecha_inicio || '',
     fecha_fin: solicitud?.fecha_fin || inicial?.fecha_fin || '',
-    comentario: solicitud?.comentario || '',
+    comentario: solicitud?.comentario || inicial?.comentario || '',
     aprobador_id: solicitud?.aprobador_id || null,
   })
   const [firma, setFirma] = useState(null)

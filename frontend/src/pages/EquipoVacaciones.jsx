@@ -1,0 +1,309 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, Building2, CalendarDays, Check, Clock, MousePointerClick, Search, Users } from 'lucide-react'
+import { api } from '../api'
+import { useAuth } from '../auth'
+import YearCalendar from '../components/YearCalendar'
+import SelectorEquipo from '../components/SelectorEquipo'
+import VistaGeneral from '../components/VistaGeneral'
+import DetalleSolicitud, { normalizar } from '../components/DetalleSolicitud'
+import DetalleConsulta from '../components/DetalleConsulta'
+import Avatar from '../components/Avatar'
+import IconoCategoria from '../components/IconoCategoria'
+import { CATEGORIAS, MESES, PERMISO_CAPA, ROLES, esAdmin, estiloEstado, eventosPorFecha, hoyISO, nombreCorto } from '../utils'
+
+// Rubros del equipo: vacaciones, home office y todos los permisos juntos
+const RUBROS = [
+  ['vacaciones', CATEGORIAS.vacaciones],
+  ['home_office', CATEGORIAS.home_office],
+  ['permisos', PERMISO_CAPA],
+]
+// Capas del calendario (como en Mis vacaciones): solo se muestran las que tienen algo en el mes o año que se ve
+const CAPAS = [
+  ...RUBROS,
+  ['incapacidad', CATEGORIAS.incapacidad],
+  ['consulta', CATEGORIAS.consulta],
+  ['salida_equipo', CATEGORIAS.salida_equipo],
+  ['festivo', CATEGORIAS.festivo],
+  ['cumpleanos', { ...CATEGORIAS.cumpleanos, label: 'Cumpleaños' }],
+  ['aniversario', { ...CATEGORIAS.aniversario, label: 'Aniversarios' }],
+]
+const delRubro = (k, e) => (k === 'permisos' ? e.permiso : k === 'consulta' ? ['consulta', 'consulta_medica'].includes(e.cat) : e.cat === k)
+
+/**
+ * Varias personas en el mismo calendario de «Mis vacaciones» (Calendario o General, por año o por mes):
+ * - sin `general`: Todo mi equipo (yo primero y mi personal).
+ * - con `general`: Calendario general. GH ve a todo el personal de sus sedes; un jefe, a su equipo. Con filtros.
+ */
+export default function EquipoVacaciones({ general = false }) {
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const [anio, setAnio] = useState(new Date().getFullYear())
+  const [datos, setDatos] = useState(null)
+  const [error, setError] = useState('')
+  const [foco, setFoco] = useState(null)
+  const [vistaCal, setVistaCal] = useState({ vista: 'mes', mes: new Date().getMonth() })
+  const [tab, setTab] = useState('resumen')
+  // Calendario general: filtros por nombre, tipo de personal y grupo
+  const [filtros, setFiltros] = useState({ q: '', rol: '', grupo_id: '' })
+  // Por omisión, solo mi equipo; GH y el super administrador pueden ver a todo el personal de sus sedes
+  const puedeTodos = esAdmin(user)
+  const [verTodos, setVerTodos] = useState(() => puedeTodos && !user?.es_jefe)
+  const [soloConEventos, setSoloConEventos] = useState(false)
+  const [grupos, setGrupos] = useState([])
+  useEffect(() => { if (general && puedeTodos) api('/grupos').then(setGrupos).catch(() => setGrupos([])) }, [general])
+
+  useEffect(() => {
+    setError('')
+    const t = setTimeout(() => {
+      (general ? api('/calendario/general', { query: { anio, ...filtros, ...(verTodos ? { todos: true } : {}) } }) : api('/calendario/mi-equipo', { query: { anio } }))
+        .then(setDatos).catch((e) => setError(e.message))
+    }, general ? 250 : 0)
+    return () => clearTimeout(t)
+  }, [anio, general, filtros, verTodos])
+
+  const personas = useMemo(() => Object.fromEntries((datos?.personas || []).map((p) => [p.id, p])), [datos])
+  const eventos = useMemo(() => eventosPorFecha(datos), [datos])
+  const hoy = hoyISO()
+  const prefijo = vistaCal.vista !== 'anio' ? `${anio}-${String(vistaCal.mes + 1).padStart(2, '0')}` : String(anio)
+
+  // Vista General: una fila por persona, con sus eventos, aniversario, cumpleaños, descansos y festivos de su sede
+  const filasTodas = useMemo(() => {
+    const por = {}
+    for (const [f, evs] of Object.entries(eventos)) for (const e of evs) ((por[e.usuario_id] ||= {})[f] ||= []).push(e)
+    const ext = {}
+    for (const c of datos?.cumpleanos || []) {
+      ((ext[c.usuario_id] ||= {})[c.fecha] ||= []).push({
+        tipo: c.tipo, fecha: c.fecha,
+        titulo: c.tipo === 'aniversario' ? `Aniversario: ${c.anios} año${c.anios === 1 ? '' : 's'} en la empresa`
+          : c.usuario_id === user?.id ? '¡Tu cumpleaños!' : 'Cumpleaños',
+      })
+    }
+    return (datos?.personas || []).map((p) => ({
+      // El jefe va primero; si soy yo, dice «Tú»
+      persona: p.id === user?.id ? { ...p, puesto: ['Tú', p.puesto].filter(Boolean).join(' · ') } : p,
+      eventos: por[p.id] || {}, extras: ext[p.id] || {}, festivos: p.festivos,
+      noLab: new Set(p.no_laborables || datos.no_laborables || []),
+    }))
+  }, [eventos, datos, user?.id])
+  // «Solo con eventos»: quien tiene algo en el mes o año que se ve
+  // Primero el jefe; luego quien tiene algo visible en el mes (o año) que se ve: vacaciones, home office o permisos,
+  // o solo lo de la capa elegida si hay filtro; después los demás
+  const filas = useMemo(() => {
+    const [fc, fe] = (foco || '').split(':')
+    const coincide = (e) => (foco
+      ? (fc === e.cat || (fc === 'consulta' && e.cat === 'consulta_medica') || (fc === 'permisos' && e.permiso)) && (!fe || e.estado === fe)
+      : ['validado', 'solicitado'].includes(e.estado) && (e.cat === 'vacaciones' || e.cat === 'home_office' || e.permiso))
+    const enPeriodo = (obj, ok) => Object.entries(obj || {}).some(([f, xs]) => f.startsWith(prefijo) && xs.some(ok))
+    const tiene = (x) => enPeriodo(x.eventos, coincide)
+      || (foco && (fc === 'cumpleanos' || fc === 'aniversario') && enPeriodo(x.extras, (c) => c.tipo === fc))
+    const algo = (x) => (foco ? tiene(x) : Object.keys(x.eventos).some((f) => f.startsWith(prefijo)))
+    const lista = soloConEventos ? filasTodas.filter(algo) : filasTodas
+    const rango = (x) => (x.persona.es_jefe ? 0 : tiene(x) ? 1 : 2)
+    return lista.map((x, i) => [rango(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((r) => r[2])
+  }, [filasTodas, soloConEventos, prefijo, foco])
+
+  // Totales del año (resumen) y del mes o año que se ve (capas)
+  const contar = (pref) => {
+    const r = Object.fromEntries(CAPAS.map(([k]) => {
+      let aprobados = 0
+      let pendientes = 0
+      for (const [f, evs] of Object.entries(eventos)) {
+        if (!f.startsWith(pref)) continue
+        for (const e of evs) {
+          if (!delRubro(k, e)) continue
+          if (e.estado === 'validado' || e.estado === 'registrada') aprobados += 1
+          else if (e.estado === 'solicitado') pendientes += 1
+        }
+      }
+      return [k, { aprobados, pendientes, dias: aprobados + pendientes }]
+    }))
+    r.festivo.dias = (datos?.festivos || []).filter((x) => x.fecha.startsWith(pref)).length
+    for (const t of ['cumpleanos', 'aniversario']) r[t].dias = (datos?.cumpleanos || []).filter((c) => c.tipo === t && c.fecha.startsWith(pref)).length
+    return r
+  }
+  const totales = useMemo(() => contar(String(anio)), [eventos, datos, anio])
+  const enVista = useMemo(() => contar(prefijo), [eventos, datos, prefijo])
+
+  // Quién no está hoy (vacaciones, home office o permiso aprobado o por aprobar)
+  const fueraHoy = useMemo(() => {
+    const vistos = new Map()
+    for (const e of eventos[hoy] || []) {
+      if (['validado', 'solicitado'].includes(e.estado) && !vistos.has(e.usuario_id)) vistos.set(e.usuario_id, e)
+    }
+    return [...vistos.entries()].map(([id, e]) => ({ persona: personas[id], e })).filter((x) => x.persona)
+  }, [eventos, personas, hoy])
+
+  // Clic en un día de la vista General: el detalle de lo que pidió esa persona ese día (si hay varias, se elige)
+  const [detalle, setDetalle] = useState(null) // { lista: [solicitud normalizada], actual }
+  const [verConsulta, setVerConsulta] = useState(null)
+  async function abrirDia(f, persona) {
+    const fila = filasTodas.find((x) => x.persona.id === persona.id)
+    const evs = fila?.eventos[f] || []
+    const claseDe = (e) => (e.cat === 'vacaciones' ? 'vacaciones' : e.cat === 'incapacidad' ? 'incapacidades' : e.cat === 'consulta' ? null : 'permisos')
+    const pedir = [...new Map(evs.filter(claseDe).map((e) => [`${claseDe(e)}-${e.id}`, [claseDe(e), e.id]])).values()]
+    if (!pedir.length) {
+      const c = evs.find((e) => e.cat === 'consulta')
+      if (c && esAdmin(user)) setVerConsulta(c.id)  // la consulta (con su detalle clínico) solo la ve GH
+      return
+    }
+    try {
+      const lista = (await Promise.all(pedir.map(([cl, id]) => api(`/${cl}/${id}`)))).map((s, i) => normalizar(pedir[i][0], s))
+      setDetalle({ lista, actual: lista[0] })
+    } catch (e) {
+      alert(e.message)
+    }
+  }
+  const [hoyTodos, setHoyTodos] = useState(false) // «+N»: muestra a todos los que no están hoy
+  const todas = datos?.personas || []
+  // Personas a mi cargo (sin contarme a mí, que voy primero)
+  const n = todas.filter((p) => !p.es_jefe).length
+  const conmigo = todas.some((p) => p.es_jefe)
+  const subtitulo = `${conmigo ? `Tú y ${n} persona${n === 1 ? '' : 's'} a tu cargo` : `${n} persona${n === 1 ? '' : 's'}`} · ${anio}`
+  const f = (k) => (e) => setFiltros((x) => ({ ...x, [k]: e.target.value }))
+
+  const resumen = (
+    <div className={`card mv-resumen eq-resumen ${tab === 'calendario' ? 'oculto-movil' : ''}`}>
+      <div className="mv-perfil">
+        {!general && <button className="icon-btn plain" onClick={() => navigate(-1)} title="Regresar"><ArrowLeft size={16} /></button>}
+        <div className="mv-foto eq-foto">
+          {general ? <CalendarDays size={28} /> : <Users size={28} />}
+          {!general && <SelectorEquipo actual="todos" anio={anio} enFoto />}
+        </div>
+        <div className="mv-perfil-datos">
+          <h2 className="mv-nombre">{general ? 'Calendario general' : 'Todo mi equipo'}</h2>
+          <div className="mv-puesto"><span className="mv-puesto-txt">{subtitulo}</span></div>
+          {todas.length > 0 && (
+            <div className="eq-caras" aria-label="Integrantes">
+              {todas.slice(0, 10).map((p) => (
+                <button key={p.id} type="button" className="eq-cara" title={`Ver a ${p.nombre}`}
+                  onClick={() => navigate(p.id === user?.id ? '/' : `/mi-equipo/${p.id}/vacaciones`)}>
+                  <Avatar usuario={p} tam={24} />
+                </button>
+              ))}
+              {todas.length > 10 && <span className="eq-cara-mas">+{todas.length - 10}</span>}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="eq-totales">
+        {RUBROS.map(([k, c]) => (
+          <button key={k} type="button" className={`eq-total ${foco === k ? 'activo' : ''}`} style={{ '--c': c.color }}
+            onClick={() => setFoco((x) => (x === k ? null : k))} aria-pressed={foco === k}
+            title={`${foco === k ? 'Quitar el filtro de' : 'Ver solo'} ${c.label} en el calendario`}>
+            <span className="eq-total-ico"><IconoCategoria cat={k} size={16} /></span>
+            <span className="eq-total-txt">
+              <small>{c.label} {anio}</small>
+              <b>{totales[k].dias}</b> <span className="muted">día{totales[k].dias === 1 ? '' : 's'}</span>
+              <span className="eq-total-det">
+                <i style={estiloEstado('vacaciones', 'validado')}><Check size={10} strokeWidth={3.4} /></i>{totales[k].aprobados}
+                <i style={estiloEstado('vacaciones', 'solicitado')}><Clock size={10} strokeWidth={3} /></i>{totales[k].pendientes}
+              </span>
+            </span>
+          </button>
+        ))}
+        <div className="eq-total hoy">
+          <span className="eq-total-txt">
+            <small>Ausentes hoy</small>
+            {fueraHoy.length ? (
+              <span className="eq-hoy-lista">
+                {(hoyTodos ? fueraHoy : fueraHoy.slice(0, 4)).map(({ persona, e }) => (
+                  <button key={persona.id} type="button" className="eq-hoy" style={{ '--c': e.permiso ? PERMISO_CAPA.color : CATEGORIAS[e.cat]?.color }}
+                    title={`Ver a ${persona.nombre} · ${e.permiso ? 'Permiso' : CATEGORIAS[e.cat]?.label}`}
+                    onClick={() => navigate(persona.id === user?.id ? '/' : `/mi-equipo/${persona.id}/vacaciones`)}>
+                    <IconoCategoria cat={e.permiso ? 'permisos' : e.cat} size={11} /> {nombreCorto(persona.nombre).split(' ')[0]}
+                  </button>
+                ))}
+                {fueraHoy.length > 4 && (
+                  <button type="button" className="eq-hoy mas" onClick={() => setHoyTodos((x) => !x)}>
+                    {hoyTodos ? 'Menos' : `+${fueraHoy.length - 4}`}
+                  </button>
+                )}
+              </span>
+            ) : <b className="eq-hoy-todos">Nadie, todos están</b>}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="vac-pagina mv">
+      <div className="tabs">
+        <button className={tab === 'resumen' ? 'activo' : ''} onClick={() => setTab('resumen')}>RESUMEN</button>
+        <button className={tab === 'calendario' ? 'activo' : ''} onClick={() => setTab('calendario')}>CALENDARIO</button>
+      </div>
+      {resumen}
+      {error && <div className="alerta error">{error}</div>}
+
+      <div className="mv-principal sin-panel">
+        <div className={`card mv-cal ${tab === 'resumen' ? 'oculto-movil' : ''}`}>
+          <YearCalendar anio={anio} onAnio={setAnio} datos={datos} personas={personas} compacto vistaInicial="mes" arrastrar
+            onVista={setVistaCal} foco={foco} soloGeneral={general}
+            vistaGeneral={general ? ({ anio: a, mes: m, escala, irMes }) => (
+              <VistaGeneral anio={a} mes={m} escala={escala} irMes={irMes} foco={foco} filas={filas} festivos={datos?.festivos || []} onDia={abrirDia} />
+            ) : null}
+            enBarra={(
+              <div className="mv-capas">
+                {CAPAS.filter(([k]) => enVista[k].dias > 0 || foco === k).map(([k, c]) => (
+                  <button key={k} type="button" className={`mv-capa ${foco === k ? 'activo' : ''} ${foco && foco !== k ? 'apagado' : ''}`}
+                    style={{ '--c': c.color }} aria-pressed={foco === k}
+                    title={`${foco === k ? 'Quitar el filtro de' : 'Ver solo'} ${c.label}`}
+                    onClick={() => setFoco((x) => (x === k ? null : k))}>
+                    <IconoCategoria cat={k} size={14} /> {c.label}
+                    <span className="mv-capa-n" aria-label={`${enVista[k].dias} en ${vistaCal.vista !== 'anio' ? MESES[vistaCal.mes].toLowerCase() : anio}`}>{enVista[k].dias}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            bajoBarra={(
+              <>
+                {general && (
+                  <div className="eq-filtros">
+                    {puedeTodos && user?.es_jefe && (
+                      <div className="cal-vistas cal-tipos eq-alcance" role="group" aria-label="A quién ver">
+                        <button className={verTodos ? '' : 'activo'} aria-pressed={!verTodos} onClick={() => setVerTodos(false)}><Users size={14} /> Mi equipo</button>
+                        <button className={verTodos ? 'activo' : ''} aria-pressed={verTodos} onClick={() => setVerTodos(true)}><Building2 size={14} /> Todo el personal</button>
+                      </div>
+                    )}
+                    <label className="eq-buscar"><Search size={14} />
+                      <input placeholder="Buscar empleado…" value={filtros.q} onChange={f('q')} />
+                    </label>
+                    {puedeTodos && (
+                      <>
+                        <select value={filtros.rol} onChange={f('rol')} aria-label="Tipo de personal">
+                          <option value="">Todos los tipos</option>
+                          {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        </select>
+                        <select value={filtros.grupo_id} onChange={f('grupo_id')} aria-label="Grupo">
+                          <option value="">Todos los grupos</option>
+                          {grupos.map((g) => <option key={g.id} value={g.id}>{g.nombre}</option>)}
+                        </select>
+                        {vistaCal.general && (
+                          <label className="checkbox"><input type="checkbox" checked={soloConEventos} onChange={(e) => setSoloConEventos(e.target.checked)} /> Solo con eventos</label>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                <div className="mv-ayuda">
+                  <MousePointerClick size={15} />
+                  <span>{vistaCal.general && vistaCal.vista === 'anio' ? 'Clic en un mes para verlo por días.' : 'Pasa el mouse sobre un día para ver quién falta; clic para ver el detalle.'}</span>
+                  <span className="ley-estados">
+                    <i style={estiloEstado('vacaciones', 'validado')}><Check size={11} strokeWidth={3.4} /></i> Aprobado
+                    <i style={estiloEstado('vacaciones', 'solicitado')}><Clock size={11} strokeWidth={3} /></i> Pendiente
+                  </span>
+                </div>
+              </>
+            )} />
+        </div>
+      </div>
+      {detalle && (
+        <DetalleSolicitud it={detalle.actual} admin={esAdmin(user)} otras={detalle.lista}
+          onCambiar={(o) => setDetalle({ ...detalle, actual: o })} onClose={() => setDetalle(null)} />
+      )}
+      {verConsulta && <DetalleConsulta consultaId={verConsulta} onClose={() => setVerConsulta(null)} />}
+    </div>
+  )
+}

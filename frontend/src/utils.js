@@ -43,9 +43,13 @@ export const esTI = (u) => SALIDAS_EQUIPO && (!!u?.puede_ti || u?.rol === 'super
 /** El médico de planta y caseta no piden vacaciones ni permisos: solo usan su apartado. */
 /** Texto de un cumpleaños o aniversario del calendario. */
 export const textoCumple = (c) => (c.tipo === 'aniversario'
-  ? `${c.nombre} · ${c.anios} año${c.anios === 1 ? '' : 's'} en la empresa`
-  : c.propio ? '¡Tu cumpleaños!' : c.nombre)
+  ? `${nombreCorto(c.nombre)} · ${c.anios} año${c.anios === 1 ? '' : 's'} en la empresa`
+  : c.propio ? '¡Tu cumpleaños!' : nombreCorto(c.nombre))
 
+/** Última vez que la persona abrió «Mis solicitudes» (hora del servidor), para avisar de cambios. */
+const claveVistas = (u) => `sip-solicitudes-vistas-${u?.id}`
+export const vistasDesde = (u) => { try { return localStorage.getItem(claveVistas(u)) || '' } catch { return '' } }
+export const marcarVistas = (u, ahora) => { try { if (ahora) localStorage.setItem(claveVistas(u), ahora) } catch { /* sin almacenamiento */ } }
 export const sinVacaciones = (u) => ['medico', 'caseta'].includes(u?.rol)
 /** Pantalla de inicio de cada tipo de usuario. */
 export const inicioDe = (u) => (u?.rol === 'medico' ? '/consultas' : u?.rol === 'caseta' ? '/caseta' : '/')
@@ -59,9 +63,18 @@ export const TIPOS_PERMISO_SOLICITABLES = {
 }
 
 // Categorías de eventos del calendario (mismo color en todas las vistas)
+/** Categorías del calendario que son permisos (para filtrar «permisos» como grupo). */
+export const CATS_PERMISO = ['home_office', 'llegada_tarde', 'salida_temprana', 'salida_intermedia', 'otro_permiso']
+// "Permiso" para el empleado: todo lo que pide como permiso salvo home office y la consulta con el médico de planta
+// (llegar tarde, salir temprano, no asistir a planta y los tipos que agregue la sede)
+// (la salida de equipo se pide como permiso, pero no cuenta como permiso)
+export const esPermisoCat = (cat) => !!cat && !['home_office', 'consulta_medica', 'consulta', 'vacaciones', 'incapacidad',
+  'equipo', 'salida_equipo', 'salida_de_equipo'].includes(cat)
+export const PERMISO_CAPA = { label: 'Permisos', color: '#8b5a2b' }
+
 export const CATEGORIAS = {
   vacaciones: { label: 'Vacaciones', color: '#2f6db5' },
-  home_office: { label: 'Home office', color: '#2e9d5b' },
+  home_office: { label: 'Home office', color: '#7c3aed' },
   llegada_tarde: { label: 'Llegada tarde', color: '#8e44ad' },
   salida_temprana: { label: 'Salida temprana', color: '#e67e22' },
   salida_intermedia: { label: 'Salida durante la jornada', color: '#c2185b' },
@@ -70,6 +83,7 @@ export const CATEGORIAS = {
   consulta_medica: { label: 'Consulta médica (permiso)', color: '#00897b' },
   incapacidad: { label: 'Incapacidad', color: '#b23c17' },
   equipo: { label: 'Salida de equipo', color: '#455a64' },
+  salida_equipo: { label: 'Salida de equipo', color: '#546e7a' },
   festivo: { label: 'Festivo', color: '#e53935' },
   cumpleanos: { label: 'Cumpleaños y aniversarios', color: '#ec407a' },
   aniversario: { label: 'Aniversario', color: '#c99a06' },
@@ -94,14 +108,41 @@ export function estiloEvento(cat, estado) {
   return { background: color, color: '#fff' }
 }
 
+/** Colores por estado para el calendario de Mis vacaciones: pendiente en naranja fuerte y aprobado en verde. */
+/** Solo el primer nombre y el primer apellido: "Jose Antonio Lanuza Razo" → "Jose Lanuza". */
+const PARTICULAS = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'san', 'van', 'von'])
+export function nombreCorto(nombre) {
+  const p = String(nombre || '').trim().split(/\s+/).filter(Boolean)
+  if (p.length <= 2) return p.join(' ')
+  // Se asume que los dos últimos bloques son los apellidos; las partículas (de, la, del…) van con el apellido
+  let i = p.length - 2
+  while (i > 1 && PARTICULAS.has(p[i - 1].toLowerCase())) i -= 1
+  const paterno = p.slice(i, p.length - 1)
+  return [p[0], ...paterno].join(' ')
+}
+
+export function estiloEstado(cat, estado) {
+  if (estado === 'solicitado') return { background: '#ea580c', color: '#fff', boxShadow: '0 1px 2px rgba(234, 88, 12, .35)' }
+  if (estado === 'validado') return { background: '#16a34a', color: '#fff' }
+  return estiloEvento(cat, estado)
+}
+
 /** Eventos de un día a partir de la respuesta de /api/calendario, agrupados por fecha. */
 export function eventosPorFecha(datos) {
   const mapa = {}
   const agregar = (f, e) => (mapa[f] ||= []).push(e)
-  for (const [f, v] of Object.entries(datos?.vacaciones || {})) agregar(f, { cat: 'vacaciones', estado: v.estado, id: v.id })
-  for (const p of datos?.permisos || []) agregar(p.fecha, { cat: p.cat || p.tipo, tipo_nombre: p.tipo_nombre, estado: p.estado, id: p.id, hora_inicio: p.hora_inicio, hora_fin: p.hora_fin })
-  for (const i of datos?.incapacidades || []) agregar(i.fecha, { cat: 'incapacidad', estado: i.estado, id: i.id })
-  for (const c of datos?.consultas || []) agregar(c.fecha, { cat: 'consulta', estado: 'registrada', id: c.id, hora_inicio: c.hora_inicio, hora_fin: c.hora_fin })
+  // Vacaciones: {fecha: {...}} de una persona, o [{fecha, usuario_id, ...}] de todo un equipo
+  const vacs = Array.isArray(datos?.vacaciones) ? datos.vacaciones.map((v) => [v.fecha, v]) : Object.entries(datos?.vacaciones || {})
+  for (const [f, v] of vacs) agregar(f, { cat: 'vacaciones', estado: v.estado, id: v.id, anterior: !!v.anterior, usuario_id: v.usuario_id })
+  for (const p of datos?.permisos || []) {
+    const cat = p.cat || (p.tipo === 'salida_de_equipo' ? 'salida_equipo' : p.tipo)
+    agregar(p.fecha, { cat, tipo_nombre: p.tipo_nombre, estado: p.estado, id: p.id, hora_inicio: p.hora_inicio, hora_fin: p.hora_fin,
+      permiso: esPermisoCat(cat), usuario_id: p.usuario_id })
+  }
+  for (const i of datos?.incapacidades || []) agregar(i.fecha, { cat: 'incapacidad', estado: i.estado, id: i.id, usuario_id: i.usuario_id })
+  for (const c of datos?.consultas || []) {
+    agregar(c.fecha, { cat: 'consulta', estado: 'registrada', id: c.id, hora_inicio: c.hora_inicio, hora_fin: c.hora_fin, usuario_id: c.usuario_id })
+  }
   return mapa
 }
 

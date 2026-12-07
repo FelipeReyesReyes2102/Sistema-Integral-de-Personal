@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..departamentos import DEPARTAMENTOS
 from ..database import get_db
-from ..models import ROL_ADMIN, SOLICITADO, VALIDADO, AdminSede, Permiso, SolicitudVacaciones, Usuario
+from ..models import PERMISO_HOME_OFFICE, ROL_ADMIN, SOLICITADO, VALIDADO, AdminSede, Permiso, SolicitudVacaciones, Usuario
 from ..models import ROLES_ADMIN, es_admin  # noqa: F401
 from ..schemas import JefeOut, MiembroEquipoOut
 from ..security import get_current_user
@@ -39,12 +39,16 @@ def departamentos(user: Usuario = Depends(get_current_user)):
 
 
 @router.get("/equipo", response_model=list[MiembroEquipoOut])
-def mi_equipo(jefe_id: int | None = None, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
-    """Personal a cargo del usuario (o de `jefe_id` si es administrador) con su saldo de vacaciones."""
+def mi_equipo(jefe_id: int | None = None, anio: int | None = None, db: Session = Depends(get_db),
+              user: Usuario = Depends(get_current_user)):
+    """Personal a cargo del usuario (o de `jefe_id` si es administrador) con su saldo de vacaciones y, del año
+    `anio` (por defecto el actual), cuántos permisos y home office tiene por aprobar y tomados."""
     jefe = user.id
     if jefe_id and es_admin(user) and (j := db.get(Usuario, jefe_id)) and admin_permite(user, j.sede_id):
         jefe = jefe_id
     hoy = date.today()
+    anio = anio or hoy.year
+    desde, hasta = date(anio, 1, 1), date(anio, 12, 31)
     res = []
     # Su personal directo y los integrantes de los grupos de planta donde es jefe
     a_cargo = or_(Usuario.jefe_id == jefe, Usuario.id.in_(del_grupo(jefe)))
@@ -77,5 +81,20 @@ def mi_equipo(jefe_id: int | None = None, db: Session = Depends(get_db), user: U
         if proxima:
             m.proximas_vacaciones = proxima.fecha_inicio
             m.de_vacaciones_hoy = proxima.fecha_inicio <= hoy
+        # Permisos y home office del año (cada renglón es un día; el home office de varios días va por lote)
+        del_anio = select(Permiso.tipo, Permiso.estado).where(
+            Permiso.usuario_id == u.id, Permiso.estado.in_((SOLICITADO, VALIDADO)),
+            Permiso.fecha >= desde, Permiso.fecha <= hasta)
+        for tipo, estado in db.execute(del_anio):
+            if tipo == PERMISO_HOME_OFFICE:
+                if estado == SOLICITADO:
+                    m.home_office_por_aprobar += 1
+                else:
+                    m.home_office_tomados += 1
+            elif tipo not in ("consulta_medica", "salida_de_equipo"):  # la salida de equipo no cuenta como permiso
+                if estado == SOLICITADO:
+                    m.permisos_por_aprobar += 1
+                else:
+                    m.permisos_tomados += 1
         res.append(m)
     return res

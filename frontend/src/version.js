@@ -1,0 +1,3 @@
+// Versión del sistema. Se sube en cada entrega (cada commit que se despliega): 1.0 -> 1.1 -> 1.2 ...
+// Un cambio grande puede saltar a 2.0. Se muestra en el menú lateral.
+export const VERSION = '1.0'

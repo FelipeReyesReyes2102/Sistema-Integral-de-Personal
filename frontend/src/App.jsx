@@ -12,6 +12,7 @@ import SalidasEquipo from './pages/SalidasEquipo'
 import TI from './pages/TI'
 import Estimados from './pages/Estimados'
 import MisVacaciones from './pages/MisVacaciones'
+import EquipoVacaciones from './pages/EquipoVacaciones'
 import Solicitudes from './pages/Solicitudes'
 import MiEquipo from './pages/MiEquipo'
 import Empleados from './pages/Empleados'
@@ -21,10 +22,9 @@ import Festivos from './pages/Festivos'
 import Configuracion from './pages/Configuracion'
 import Bitacora from './pages/Bitacora'
 import SuperAdmin from './pages/SuperAdmin'
-import CalendarioEquipo from './pages/CalendarioEquipo'
 import Consultas from './pages/Consultas'
 
-/** Por aprobar: el jefe ve las solicitudes de su personal; GH y el super administrador, las de todas sus sedes. */
+/** Aprobaciones: el jefe ve las solicitudes de su personal; GH y el super administrador, las de todas sus sedes. */
 function PorAprobar() {
   const { user } = useAuth()
   return <Solicitudes modo={esAdmin(user) ? 'admin' : 'jefe'} />
@@ -109,12 +109,14 @@ export default function App() {
         <Route path="/caseta" element={<SoloCaseta><Caseta /></SoloCaseta>} />
         {SALIDAS_EQUIPO && <Route path="/equipos" element={<ConVacaciones><SalidasEquipo /></ConVacaciones>} />}
         <Route path="/ti" element={<SoloTI><TI /></SoloTI>} />
+        <Route path="/mis-solicitudes" element={<ConVacaciones><Solicitudes modo="propio" /></ConVacaciones>} />
         <Route path="/cumpleanos" element={<ConVacaciones><Estimados /></ConVacaciones>} />
         <Route path="/aprobaciones" element={<SoloJefe><PorAprobar /></SoloJefe>} />
         <Route path="/mi-equipo" element={<SoloJefe><MiEquipo /></SoloJefe>} />
+        <Route path="/mi-equipo/todos" element={<SoloJefe><EquipoVacaciones key="equipo" /></SoloJefe>} />
         <Route path="/mi-equipo/:id/vacaciones" element={<SoloJefe><VacacionesEmpleado /></SoloJefe>} />
         <Route path="/solicitudes" element={<Navigate to="/aprobaciones" replace />} />
-        <Route path="/equipo" element={<SoloJefe><CalendarioEquipo /></SoloJefe>} />
+        <Route path="/equipo" element={<SoloJefe><EquipoVacaciones key="general" general /></SoloJefe>} />
         <Route path="/empleados" element={<SoloAdmin><Empleados /></SoloAdmin>} />
         <Route path="/empleados/:id/vacaciones" element={<SoloAdmin><VacacionesEmpleado /></SoloAdmin>} />
         <Route path="/turnos" element={<SoloConfig><Turnos /></SoloConfig>} />

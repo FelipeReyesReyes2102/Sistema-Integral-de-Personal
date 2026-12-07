@@ -78,7 +78,7 @@ export function Escanear({ formato, texto, onCodigo, ocupado }) {
       </button>
       {manual && (
         <form className="fila" style={{ marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); if (codigo.trim()) { onCodigo(codigo.trim()); setCodigo('') } }}>
-          <input value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder={formato === 'qr' ? 'Código SIPO-E1…' : 'Código del equipo'} style={{ flex: 1 }} />
+          <input value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder={formato === 'qr' ? 'Número de nómina (p. ej. 0183)' : 'Código del equipo'} style={{ flex: 1 }} />
           <button className="btn btn-sm btn-primary" disabled={ocupado}>Registrar</button>
         </form>
       )}

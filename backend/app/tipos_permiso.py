@@ -26,9 +26,12 @@ BASE = [
 ]
 NOMBRES_BASE = {c: n for c, n, *_ in BASE} | {"consulta_medica": "Consulta médica"}
 OTRO = "otro_permiso"  # categoría del calendario para los tipos agregados por la sede
+SALIDA_EQUIPO = "salida_de_equipo"  # se pide como permiso pero no cuenta como permiso: va aparte
 
 
 def categoria(clave: str) -> str:
+    if clave == SALIDA_EQUIPO:
+        return "salida_equipo"
     return clave if clave in NOMBRES_BASE else OTRO
 
 

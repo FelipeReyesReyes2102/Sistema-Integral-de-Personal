@@ -75,7 +75,7 @@ def _escanear(cas, codigo, tipo):
 def test_qr_del_empleado():
     carlos = entrar("carlos@empresa.com")
     mio = carlos.get("/api/caseta/qr/mio").json()
-    assert mio["codigo"] == _qr_de(_usuario("carlos@empresa.com")) and mio["codigo"].startswith("SIPO-E2.")
+    assert mio["codigo"] == _qr_de(_usuario("carlos@empresa.com")) and mio["codigo"].isdigit() and len(mio["codigo"]) >= 4
     # Solo GH ve el QR de otros
     assert carlos.get(f"/api/caseta/qr/{_usuario('laura@empresa.com')}").status_code == 403
     adm = entrar("admin@empresa.com", "Admin123")
@@ -365,16 +365,19 @@ def test_qr_con_numero_de_nomina():
         u = db.get(Usuario, uid)
         numero, nombre = u.numero_empleado, u.nombre
     codigo = _qr_de(uid)
-    # Solo número de nómina y firma: nada del nombre, correo ni id interno
-    assert codigo.split(".")[1] == numero and nombre.split()[0] not in codigo and "@" not in codigo
+    # Solo el número de nómina a 4 dígitos: nada del nombre, correo ni id interno
+    assert codigo == numero.zfill(4) and nombre.split()[0] not in codigo and "@" not in codigo
     cas = _caseta()
     _limpiar(uid)
     try:
         assert cas.get("/api/caseta/persona-qr", params={"codigo": codigo}).status_code == 200
-        # Un QR con solo el número (sin firma) o con la firma de otro número no sirve
-        assert cas.get("/api/caseta/persona-qr", params={"codigo": f"SIPO-E2.{numero}"}).status_code == 422
-        assert cas.get("/api/caseta/persona-qr", params={"codigo": numero}).status_code == 422
-        otro = _qr_de(_usuario("laura@empresa.com")).split(".")[2]
+        # También sin los ceros a la izquierda; un número que no existe no sirve
+        assert cas.get("/api/caseta/persona-qr", params={"codigo": numero.lstrip("0") or "0"}).json()["usuario_id"] == uid
+        assert cas.get("/api/caseta/persona-qr", params={"codigo": "99999"}).status_code == 422
+        # Los gafetes con la nómina firmada siguen funcionando; con la firma de otro número, no
+        firmado = f"SIPO-E2.{numero}.{_firma('SIPO-E2', numero)}"
+        assert cas.get("/api/caseta/persona-qr", params={"codigo": firmado}).json()["usuario_id"] == uid
+        otro = _firma("SIPO-E2", numero + "1")
         assert cas.get("/api/caseta/persona-qr", params={"codigo": f"SIPO-E2.{numero}.{otro}"}).status_code == 422
         # Los gafetes anteriores (id interno firmado) siguen funcionando
         anterior = f"SIPO-E1.{uid}.{_firma('SIPO-E1', uid)}"

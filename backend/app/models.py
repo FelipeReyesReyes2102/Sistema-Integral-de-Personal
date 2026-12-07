@@ -472,6 +472,12 @@ class SolicitudVacaciones(Base):
     fecha_aprobado_jefe: Mapped[datetime | None] = mapped_column(DateTime)
     revisado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
     fecha_revision: Mapped[datetime | None] = mapped_column(DateTime)
+    # Cancelación de una solicitud ya aprobada: el empleado la pide y la autoriza su aprobador (o un sustituto)
+    cancelacion_solicitada: Mapped[datetime | None] = mapped_column(DateTime)
+    cancelacion_aprobador_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    cancelacion_motivo: Mapped[str | None] = mapped_column(Text)
+    cancelacion_autorizo_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    fecha_cancelacion: Mapped[datetime | None] = mapped_column(DateTime)
     creado: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     actualizado: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
@@ -480,6 +486,7 @@ class SolicitudVacaciones(Base):
     aprobador: Mapped[Usuario | None] = relationship(foreign_keys=[aprobador_id])
     revisado_por: Mapped[Usuario | None] = relationship(foreign_keys=[revisado_por_id])
     aprobado_jefe: Mapped[Usuario | None] = relationship(foreign_keys=[aprobado_jefe_id])
+    cancelacion_aprobador: Mapped[Usuario | None] = relationship(foreign_keys=[cancelacion_aprobador_id])
 
 
 class TipoPermisoSede(Base):
@@ -536,6 +543,12 @@ class Permiso(Base):
     fecha_revision: Mapped[datetime | None] = mapped_column(DateTime)
     # Retardo registrado por caseta (el empleado no lo solicitó ni lo firmó)
     registrado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    # Cancelación de una solicitud ya aprobada: el empleado la pide y la autoriza su aprobador (o un sustituto)
+    cancelacion_solicitada: Mapped[datetime | None] = mapped_column(DateTime)
+    cancelacion_aprobador_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    cancelacion_motivo: Mapped[str | None] = mapped_column(Text)
+    cancelacion_autorizo_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    fecha_cancelacion: Mapped[datetime | None] = mapped_column(DateTime)
     creado: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     usuario: Mapped[Usuario] = relationship(foreign_keys=[usuario_id])
@@ -543,6 +556,7 @@ class Permiso(Base):
     aprobador: Mapped[Usuario | None] = relationship(foreign_keys=[aprobador_id])
     revisado_por: Mapped[Usuario | None] = relationship(foreign_keys=[revisado_por_id])
     aprobado_jefe: Mapped[Usuario | None] = relationship(foreign_keys=[aprobado_jefe_id])
+    cancelacion_aprobador: Mapped[Usuario | None] = relationship(foreign_keys=[cancelacion_aprobador_id])
     # Pasos de la cadena de aprobación copiados al enviarse (vacío = flujo de la sede)
     pasos: Mapped[list["PasoSolicitud"]] = relationship(order_by="PasoSolicitud.orden", cascade="all, delete-orphan",
                                                         back_populates="permiso")

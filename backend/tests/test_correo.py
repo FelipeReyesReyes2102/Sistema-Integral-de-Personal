@@ -239,8 +239,8 @@ def test_cada_sede_tiene_su_correo():
     assert {"campo": "Contraseña SMTP", "antes": None, "despues": "(valor oculto)"} in e["cambios"]
 
 
-def _vacaciones_validadas(email, inicio):
-    """Solicitud de vacaciones ya validada (creada directo en la base)."""
+def _vacaciones_validadas(email, inicio, estado="validado"):
+    """Solicitud de vacaciones ya aprobada por el jefe (creada directo en la base); con estado «solicitado», le falta GH."""
     from app.models import SolicitudVacaciones
     from app.services import sincronizar_periodos
     with SessionLocal() as db:
@@ -248,8 +248,8 @@ def _vacaciones_validadas(email, inicio):
         p = max(sincronizar_periodos(db, u), key=lambda x: x.numero)
         jefe = u.jefe or db.query(Usuario).filter(Usuario.email == "admin@empresa.com").one()
         s = SolicitudVacaciones(usuario_id=u.id, periodo_id=p.id, fecha_inicio=inicio, fecha_fin=inicio, dias_habiles=1,
-                                horas=p.horas_por_dia, estado="validado", aprobador_id=jefe.id, aprobado_jefe_id=jefe.id,
-                                revisado_por_id=jefe.id)
+                                horas=p.horas_por_dia, estado=estado, aprobador_id=jefe.id, aprobado_jefe_id=jefe.id,
+                                revisado_por_id=jefe.id if estado == "validado" else None)
         db.add(s)
         db.commit()
         return s.id, jefe.email
@@ -258,7 +258,16 @@ def _vacaciones_validadas(email, inicio):
 def test_empleado_cancela_vacaciones_aprobadas_y_avisa_a_jefe_y_gh():
     superadmin().put("/api/admin/correo", json=CONFIG)
     ana = entrar("ana@empresa.com")
-    sid, correo_jefe = _vacaciones_validadas("ana@empresa.com", date.today() + timedelta(days=10))
+    # Ya aprobadas por completo: solo pide la cancelación (siguen aprobadas hasta que la autoricen); sin correo
+    sid0, _ = _vacaciones_validadas("ana@empresa.com", date.today() + timedelta(days=11))
+    r = ana.post(f"/api/vacaciones/{sid0}/cancelar")
+    assert r.status_code == 200 and r.json()["estado"] == "validado"
+    r = entrar("admin@empresa.com", "Admin123").post(f"/api/cancelaciones/vacaciones/{sid0}/autorizar")
+    assert r.status_code == 200 and r.json()["estado"] == "cancelado"
+    assert len(ENVIADOS) == 0
+
+    # Ya las aprobó el jefe y falta GH: se cancelan en el momento y se avisa al jefe y a GH
+    sid, correo_jefe = _vacaciones_validadas("ana@empresa.com", date.today() + timedelta(days=10), estado="solicitado")
     r = ana.post(f"/api/vacaciones/{sid}/cancelar")
     assert r.status_code == 200 and r.json()["estado"] == "cancelado"
     assert len(ENVIADOS) == 1

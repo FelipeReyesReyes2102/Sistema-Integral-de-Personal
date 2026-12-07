@@ -1,4 +1,4 @@
-import { AlarmClock, Award, Cake, DoorOpen, FileText, Footprints, HeartPulse, Laptop, PartyPopper, Stethoscope, TreePalm } from 'lucide-react'
+import { AlarmClock, Cake, DoorOpen, FileText, Footprints, HeartPulse, Laptop, Medal, Monitor, PartyPopper, Sofa, Stethoscope, TreePalm } from 'lucide-react'
 
 // Ícono representativo de cada tipo de evento del calendario
 const ICONOS = {
@@ -8,12 +8,16 @@ const ICONOS = {
   salida_temprana: DoorOpen,
   salida_intermedia: Footprints,
   otro_permiso: FileText,
+  permisos: FileText,
   consulta: Stethoscope,
   consulta_medica: Stethoscope,
   incapacidad: HeartPulse,
   festivo: PartyPopper,
   cumpleanos: Cake,
-  aniversario: Award,
+  aniversario: Medal,
+  equipo: Monitor,
+  salida_equipo: Monitor,
+  descanso: Sofa,
 }
 
 export default function IconoCategoria({ cat, size = 14, ...props }) {
