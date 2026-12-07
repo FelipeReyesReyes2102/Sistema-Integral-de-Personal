@@ -68,8 +68,15 @@ def test_descuento_por_jornada_y_vacaciones_por_horas():
         assert saldo_periodo(db, db.get(PeriodoVacaciones, pid)).horas_disponible == 144 - 4
         db.get(TipoJornada, jid).por_horas = False
         db.commit()
-    assert "no permite vacaciones por horas" in " ".join(
-        pedro.post("/api/vacaciones/calcular", json={**base, "horas": 4}).json()["errores"])
+    # Sin vacaciones por horas solo se usan por horas las horas sueltas (140 h en jornada de 12 h -> 8 h), otro día
+    d2 = d + timedelta(days=1)
+    while d2.weekday() >= 5:
+        d2 += timedelta(days=1)
+    otro = {"fecha_inicio": str(d2), "fecha_fin": str(d2)}
+    c = pedro.post("/api/vacaciones/calcular", json={**otro, "horas": 4}).json()
+    assert c["solo_sueltas"] and c["horas_sueltas"] == 8 and not c["errores"], c
+    errores = " ".join(pedro.post("/api/vacaciones/calcular", json={**otro, "horas": 10}).json()["errores"])
+    assert "no permite vacaciones por horas" in errores and "8 h sueltas" in errores, errores
 
 
 def test_aprobacion_jefe_mas_gh():
