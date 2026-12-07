@@ -139,13 +139,18 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
       </Campo>
 
       {unDia && (calc?.permite_horas || porHoras) && (
-        <Campo label="Duración" full ayuda={`Tu jornada es de ${calc?.horas_dia || hd} h; por horas, mínimo ${calc?.minimo_horas || 1} h.`}>
+        <Campo label="Duración" full ayuda={calc?.solo_sueltas
+          ? `Te quedan ${num(calc.horas_sueltas)} h sueltas que no completan un día: puedes usarlas por horas cuando quieras (p. ej. para llegar tarde o salir temprano).`
+          : `Tu jornada es de ${calc?.horas_dia || hd} h; por horas, mínimo ${calc?.minimo_horas || 1} h.`}>
           <div className="fila" style={{ gap: 10 }}>
             <label className="checkbox"><input type="radio" checked={!porHoras} onChange={() => setPorHoras(false)} /> Día completo</label>
-            <label className="checkbox"><input type="radio" checked={porHoras} onChange={() => setPorHoras(true)} /> Por horas</label>
+            <label className="checkbox"><input type="radio" checked={porHoras} onChange={() => {
+              setPorHoras(true)
+              if (calc?.solo_sueltas) setHoras(calc.horas_sueltas)
+            }} /> Por horas</label>
             {porHoras && (
               <span className="fila" style={{ gap: 4 }}>
-                <input type="number" style={{ width: 80 }} min={calc?.minimo_horas || 1} max={(calc?.horas_dia || hd) - 0.5} step={0.5}
+                <input type="number" style={{ width: 80 }} min={calc?.minimo_horas || 1} max={calc?.solo_sueltas ? calc.horas_sueltas : (calc?.horas_dia || hd) - 0.5} step={0.5}
                   value={horas} onChange={(e) => setHoras(e.target.value)} /> h
               </span>
             )}

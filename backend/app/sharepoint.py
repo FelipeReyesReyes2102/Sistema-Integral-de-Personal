@@ -363,9 +363,11 @@ def _convertir(valor, columna: dict, campo: str, tipo: str, valores: dict, tz: Z
     if t == "dateTime":
         if isinstance(valor, datetime):  # sin zona = hora local del servidor (creado, fecha de revisión)
             return valor.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        if isinstance(valor, date):  # medianoche en la zona de la sede
-            local = datetime.combine(valor, time(0), tzinfo=tz)
-            return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if isinstance(valor, date):
+            # Fecha sin hora: mediodía UTC. SharePoint pasa el valor a la zona horaria del sitio (a menudo Pacífico)
+            # y la medianoche de México caía el día anterior en Teams/Power Automate; el mediodía UTC conserva el
+            # mismo día en cualquier zona de UTC-11 a UTC+11.
+            return datetime.combine(valor, time(12)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return None
     if isinstance(valor, datetime):
         return valor.astimezone(tz).strftime("%d/%m/%Y %H:%M")
