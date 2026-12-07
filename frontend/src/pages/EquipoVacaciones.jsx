@@ -8,6 +8,7 @@ import SelectorEquipo from '../components/SelectorEquipo'
 import VistaGeneral from '../components/VistaGeneral'
 import DetalleSolicitud, { normalizar } from '../components/DetalleSolicitud'
 import DetalleConsulta from '../components/DetalleConsulta'
+import FichaPersona from '../components/FichaPersona'
 import Avatar from '../components/Avatar'
 import IconoCategoria from '../components/IconoCategoria'
 import { CATEGORIAS, MESES, PERMISO_CAPA, ROLES, esAdmin, estiloEstado, eventosPorFecha, hoyISO, nombreCorto } from '../utils'
@@ -137,6 +138,7 @@ export default function EquipoVacaciones({ general = false }) {
   // Clic en un día de la vista General: el detalle de lo que pidió esa persona ese día (si hay varias, se elige)
   const [detalle, setDetalle] = useState(null) // { lista: [solicitud normalizada], actual }
   const [verConsulta, setVerConsulta] = useState(null)
+  const [ficha, setFicha] = useState(null) // clic en el nombre: ficha flotante de la persona
   async function abrirDia(f, persona) {
     const fila = filasTodas.find((x) => x.persona.id === persona.id)
     const evs = fila?.eventos[f] || []
@@ -242,7 +244,8 @@ export default function EquipoVacaciones({ general = false }) {
           <YearCalendar anio={anio} onAnio={setAnio} datos={datos} personas={personas} compacto vistaInicial="mes" arrastrar
             onVista={setVistaCal} foco={foco} soloGeneral={general}
             vistaGeneral={general ? ({ anio: a, mes: m, escala, irMes }) => (
-              <VistaGeneral anio={a} mes={m} escala={escala} irMes={irMes} foco={foco} filas={filas} festivos={datos?.festivos || []} onDia={abrirDia} />
+              <VistaGeneral anio={a} mes={m} escala={escala} irMes={irMes} foco={foco} filas={filas} festivos={datos?.festivos || []} onDia={abrirDia}
+                onPersona={general ? setFicha : undefined} />
             ) : null}
             enBarra={(
               <div className="mv-capas">
@@ -304,6 +307,7 @@ export default function EquipoVacaciones({ general = false }) {
           onCambiar={(o) => setDetalle({ ...detalle, actual: o })} onClose={() => setDetalle(null)} />
       )}
       {verConsulta && <DetalleConsulta consultaId={verConsulta} onClose={() => setVerConsulta(null)} />}
+      {ficha && <FichaPersona fila={ficha} anio={anio} onClose={() => setFicha(null)} />}
     </div>
   )
 }

@@ -41,7 +41,7 @@ const nombreDe = (k) => (k === 'permisos' ? PERMISO_CAPA.label : CATEGORIAS[k]?.
  * - `escala`: 'mes' (una columna por día) o 'anio' (una columna por mes, con cuántos días de cada cosa; clic → `irMes(m)`).
  * - `mes`: 0 a 11 · `foco`: capa elegida · `onDia(fecha, persona)`: clic en un día con algo (abre sus detalles).
  */
-export default function VistaGeneral({ anio, mes, filas = [], festivos = [], foco = null, onDia, escala = 'mes', irMes }) {
+export default function VistaGeneral({ anio, mes, filas = [], festivos = [], foco = null, onDia, onPersona, escala = 'mes', irMes }) {
   const [pop, setPop] = useState(null) // lo que hay en el día (o el mes) bajo el mouse
   useEffect(() => {
     if (!pop) return
@@ -84,7 +84,10 @@ export default function VistaGeneral({ anio, mes, filas = [], festivos = [], foc
     })
     const periodo = escala === 'anio' ? `en ${anio}` : `en ${MESES[mes].toLowerCase()}`
     return (
-      <div className="vg-persona" title={[fila.persona.nombre, fila.persona.puesto].filter(Boolean).join(' · ')}>
+      <div className={`vg-persona ${onPersona ? 'clic' : ''}`}
+        title={[fila.persona.nombre, fila.persona.puesto].filter(Boolean).join(' · ') + (onPersona ? ' — clic para ver su ficha' : '')}
+        {...(onPersona ? { role: 'button', tabIndex: 0, onClick: () => onPersona(fila),
+          onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPersona(fila) } } } : {})}>
         <Avatar usuario={fila.persona} tam={26} />
         <span>
           <b>{fila.persona.nombre}</b>
