@@ -71,7 +71,7 @@ def _refrescar_config(forzar: bool = False):
         config_dinamica.refrescar(db, forzar=forzar)
 
 
-app = FastAPI(title="Vacaciones y Permisos", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="Vacaciones y Permisos", version="1.0.1", lifespan=lifespan)
 
 # CORS restringido a los orígenes configurados (FRONTEND_ORIGINS); se envían cookies, nunca "*".
 app.add_middleware(
