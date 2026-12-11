@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AlarmClock, ArrowRight, CalendarDays, ChevronDown, ChevronUp, CircleCheck, Clock, DoorOpen, Factory, FileText, Info, Laptop, Plus, Save, Send, TreePalm, TriangleAlert, UserCheck, X, Zap } from 'lucide-react'
 import { api } from '../api'
-import { TIPOS_NOMINA, esAdmin, fmtFecha, hhmm, horasEntre, hoyISO, num, parseISO } from '../utils'
+import { DESVIACIONES, TIPOS_NOMINA, cantSaldo, enHoras, esAdmin, fmtFecha, hhmm, horasEntre, hoyISO, num, parseISO } from '../utils'
 import FirmaPad from './FirmaPad'
 import SelectorFecha from './SelectorFecha'
 import SelectorHora from './SelectorHora'
@@ -83,6 +83,10 @@ export default function PanelSolicitud({
   const general = periodoId === 'general'
   const periodoSel = periodos.find((p) => p.id === periodoId)
   const disponible = general ? diasGeneral : periodoSel?.dias_disponible ?? 0
+  // Con la política de horas activa el saldo se muestra en horas
+  const enH = enHoras(null, periodos)
+  const horasGeneral = periodos.reduce((t, p) => t + (p.horas_disponible > 0 ? p.horas_disponible : 0), 0)
+  const dispH = general ? horasGeneral : periodoSel?.horas_disponible ?? 0
   const naturales = inicio && fin ? Math.round((parseISO(fin) - parseISO(inicio)) / 864e5) + 1 : 0
   const esVac = tipo === 'vacaciones'
   const esPermiso = tipo === 'permiso'
@@ -116,7 +120,26 @@ export default function PanelSolicitud({
   const excede = esVac && fin && calc && maxDias !== null && calc.dias_habiles > Math.floor(maxDias + 1e-6)
     ? `Para vacaciones tienes máximo ${Math.floor(maxDias + 1e-6)} días laborales`
     : esVac && fin && fechaMax && fin > fechaMax ? `Para vacaciones, a más tardar el ${fmtFecha(fechaMax, false)}` : null
-  const errorVac = esVac ? excede || calc?.errores?.[0] : null
+  // Si no se puede, el servidor dice con qué excepción sí (la autorizan su jefe y GH); se elige aquí
+  const [desviacion, setDesviacion] = useState(null)
+  useEffect(() => { setDesviacion(null) }, [inicio, fin, periodoId])
+  const excepciones = esVac && fin && calc?.desviaciones?.length ? calc.desviaciones : []
+  const conExcepcion = !!desviacion && excepciones.includes(desviacion)
+  // Con excepción también la autoriza una persona de GH (si su flujo lo pide): el empleado elige a quién se le envía
+  const pideGh = conExcepcion && calc?.pide_gh_excepcion !== false
+  const quienesExcepcion = calc?.flujo_excepcion || 'tu jefe y GH'
+  const [ghs, setGhs] = useState(null)
+  const [aprobadorGh, setAprobadorGh] = useState('')
+  useEffect(() => {
+    if (!pideGh || ghs) return
+    api('/gh-aprobadores', { query: { sede_id: empleado?.sede_id } }).then((l) => {
+      setGhs(l)
+      if (l.length === 1) setAprobadorGh(String(l[0].id))
+    }).catch(() => setGhs([]))
+  }, [pideGh])
+  const faltaGh = pideGh && (ghs === null || (ghs.length > 0 && !aprobadorGh))
+  const nombreGh = ghs?.find((g) => String(g.id) === aprobadorGh)?.nombre
+  const errorVac = esVac && !conExcepcion ? excede || calc?.errores?.[0] : null
 
   function cambiarDesde(v) {
     if (!v) return onSeleccion(null)
@@ -152,7 +175,7 @@ export default function PanelSolicitud({
   const esHO = tipo === 'home_office'
   const enLinea = esVac || esHO || esPermiso
   const permisoListo = !!permisoTipo && (!pideHora || (!!permisoHora && !!turnoDia && !errorHora)) && (!pideNomina || !!tipoNomina)
-  const datosListos = enLinea && !!inicio && !!fin && (!requiereJefe || !!aprobador)
+  const datosListos = enLinea && !!inicio && !!fin && (!requiereJefe || !!aprobador) && !faltaGh
     && (esVac ? !!calc && !errorVac : !!comentario.trim()) && (!esPermiso || permisoListo)
   let etiquetaEnvio = 'Enviar solicitud'
   if (!inicio) etiquetaEnvio = esPermiso ? 'Elige el día en el calendario' : 'Elige los días en el calendario'
@@ -165,6 +188,7 @@ export default function PanelSolicitud({
   else if (esVac && !calc) etiquetaEnvio = 'Calculando…'
   else if (esHO && !comentario.trim()) etiquetaEnvio = 'Escribe tus actividades'
   else if (requiereJefe && !aprobador) etiquetaEnvio = 'Elige quién autoriza'
+  else if (faltaGh) etiquetaEnvio = 'Elige quién autoriza en GH'
   else if (!firma && !errorVac) etiquetaEnvio = 'Firma para enviar'
 
   async function enviar(definitivo) {
@@ -175,6 +199,7 @@ export default function PanelSolicitud({
         await api('/vacaciones', { method: 'POST', body: {
           periodo_id: general ? null : periodoId, fecha_inicio: inicio, fecha_fin: fin, comentario,
           aprobador_id: aprobador, enviar: definitivo, usuario_id: usuarioId, firma, horas: null, cuenta_como_bloque: false,
+          desviacion: conExcepcion ? desviacion : null, aprobador_gh_id: pideGh && aprobadorGh ? Number(aprobadorGh) : null,
         } })
       } else if (esPermiso) {
         await api('/permisos', { method: 'POST', body: {
@@ -204,7 +229,7 @@ export default function PanelSolicitud({
     ? [['dia', !!inicio], ['permTipo', !!permisoTipo], pideHora && ['hora', !!permisoHora && !!turnoDia && !errorHora],
       pideNomina && ['nomina', !!tipoNomina], ['texto', !!comentario.trim()], ['autoriza', !requiereJefe || !!aprobador], ['firma', !!firma]]
     : [['fechas', !!inicio && !!fin && (!esVac || (!!calc && !errorVac))], ['texto', esVac || !!comentario.trim()],
-      ['autoriza', !requiereJefe || !!aprobador], ['firma', !!firma]]
+      ['autoriza', (!requiereJefe || !!aprobador) && !faltaGh], ['firma', !!firma]]
   const orden = pasos.filter(Boolean)
   const habil = (k) => {
     const i = orden.findIndex(([n]) => n === k)
@@ -216,6 +241,7 @@ export default function PanelSolicitud({
   const reparto = calc?.reparto || []
   const numAutoriza = esPermiso ? (pideNomina ? 6 : pideHora ? 5 : 4) : 4
   const despues = esVac && calc && fin ? disponible - calc.dias_habiles : null
+  const despuesH = esVac && calc && fin ? dispH - (calc.horas ?? 0) : null
   const bloque = esVac && periodoBloque?.vigente && !periodoBloque.bloque_cumplido ? periodoBloque.minimo_dias : null
 
   const varios = !!inicio && !!fin && fin !== inicio
@@ -272,14 +298,14 @@ export default function PanelSolicitud({
                 <button type="button" role="radio" aria-checked={general}
                   className={`sel-periodo ${general ? 'activo' : ''}`} style={{ '--c': 'var(--primary)' }}
                   onClick={() => onPeriodo('general')} title="Suma tus periodos y descuenta primero los días del más antiguo">
-                  <i /> General · {num(diasGeneral)} d
+                  <i /> General · {cantSaldo(enH, horasGeneral, diasGeneral, true)}
                 </button>
               )}
               {periodos.map((p) => (
                 <button key={p.id} type="button" role="radio" aria-checked={p.id === periodoId}
                   className={`sel-periodo ${p.id === periodoId ? 'activo' : ''}`} style={{ '--c': colorDe(p) }}
                   onClick={() => onPeriodo(p.id)} title={`Vence el ${fmtFecha(p.fecha_vencimiento, false)}`}>
-                  <i /> {p.nombre} · {num(p.dias_disponible)} d
+                  <i /> {p.nombre} · {cantSaldo(enH, p.horas_disponible, p.dias_disponible, true)}
                 </button>
               ))}
             </div>
@@ -372,12 +398,19 @@ export default function PanelSolicitud({
             <div className="ns-res-saldo">
               <span>Saldo después</span>
               <span className="ns-res-cifras">
-                {num(disponible)} d <ArrowRight size={12} />
-                <b className={despues !== null && despues < 0 ? 'neg' : ''}>{num(despues ?? disponible)} d</b>
+                {cantSaldo(enH, dispH, disponible, true)} <ArrowRight size={12} />
+                <b className={(enH ? despuesH : despues) !== null && (enH ? despuesH : despues) < 0 ? 'neg' : ''}>{cantSaldo(enH, despuesH ?? dispH, despues ?? disponible, true)}</b>
               </span>
             </div>
           )}
           {errorVac && fin && <div className="ns-aviso error"><TriangleAlert size={13} /> {errorVac}</div>}
+          {excepciones.map((d) => (
+            <label key={d} className={`ns-excepcion ${desviacion === d ? 'activa' : ''}`}>
+              <input type="checkbox" checked={desviacion === d} onChange={(e) => setDesviacion(e.target.checked ? d : null)} />
+              <span><b>{DESVIACIONES[d].opcion}</b>
+                <small>{DESVIACIONES[d].detalle(calc.minimo_dias)} La autoriza: {quienesExcepcion}.</small></span>
+            </label>
+          ))}
         </div>
         </fieldset>)}
 
@@ -416,6 +449,13 @@ export default function PanelSolicitud({
                     <small>{!elegido ? 'Sin jefe asignado' : esDirecto ? 'Tu jefe directo' : 'Autorizador sustituto'}</small></span>
                 </div>
               )}
+              {pideGh && ghs?.length > 0 && (
+                <select className="ns-select ns-gh" value={aprobadorGh} onChange={(e) => setAprobadorGh(e.target.value)}
+                  aria-label="Quién de GH autoriza la excepción">
+                  <option value="">Elige quién de GH la autoriza…</option>
+                  {ghs.map((g) => <option key={g.id} value={g.id}>{g.nombre}{g.puesto ? ` · ${g.puesto}` : ''}</option>)}
+                </select>
+              )}
             </div>
             </fieldset>
             <fieldset {...paso('firma')}>
@@ -448,13 +488,17 @@ export default function PanelSolicitud({
         const IconoTipo = esVac ? TreePalm : esHO ? Laptop : FileText
         const filas = [
           ['Fecha', varios ? `${fmtFecha(inicio, false)} al ${fmtFecha(fin, false)}` : largo(inicio)],
-          esVac && calc && ['Días a descontar', `${calc.dias_habiles} día${calc.dias_habiles === 1 ? '' : 's'} · te quedan ${num(despues ?? disponible)} d`],
+          esVac && calc && (enH
+            ? ['Horas a descontar', `${num(calc.horas)} h (${calc.dias_habiles} día${calc.dias_habiles === 1 ? '' : 's'}) · te quedan ${num(despuesH ?? dispH)} h`]
+            : ['Días a descontar', `${calc.dias_habiles} día${calc.dias_habiles === 1 ? '' : 's'} · te quedan ${num(despues ?? disponible)} d`]),
           esHO && calc && ['Días laborales', `${calc.dias_habiles} día${calc.dias_habiles === 1 ? '' : 's'}`],
           esPermiso && pideHora && ['Horario', `${horaIni} a ${horaFin} · ${num(horasPermiso)} h`],
           esPermiso && !pideHora && ['Duración', 'Día completo'],
           esPermiso && pideNomina && ['Tiempo en nómina', TIPOS_NOMINA[tipoNomina]],
           [esHO ? 'Actividades' : esPermiso ? 'Motivo' : 'Comentario', comentario.trim() || '—'],
           ['Autoriza', elegido?.nombre || 'Administración'],
+          esVac && pideGh && nombreGh && ['Autoriza en GH', nombreGh],
+          esVac && conExcepcion && ['Excepción', `${DESVIACIONES[desviacion].nombre} · la autoriza: ${quienesExcepcion}`],
         ].filter(Boolean)
         return (
           <div className="ns-confirma-velo" onClick={() => !enviando && setConfirmar(false)}>

@@ -1,9 +1,9 @@
 """Generación de días, descuento por jornada, vacaciones por horas, aprobación jefe + GH y planeación con saldo negativo."""
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 from app import reglas
 from app.database import SessionLocal
-from app.models import PeriodoVacaciones, Sede, TipoJornada, Usuario
+from app.models import PeriodoVacaciones, Sede, Turno, Usuario
 from app.security import hash_password
 from app.sedes import sede_principal
 from app.services import saldo_periodo, sincronizar_periodos
@@ -36,16 +36,17 @@ def _usuario(nombre, email, ingreso, rol="oficina"):
         return u.id
 
 
-def test_descuento_por_jornada_y_vacaciones_por_horas():
+def test_descuento_por_turno_y_vacaciones_por_horas():
     uid = _usuario("Pedro Horas", "pedro.horas@empresa.com", date.today() - timedelta(days=400))
     with SessionLocal() as db:
         sede = sede_principal(db)
-        j = TipoJornada(sede_id=sede.id, nombre="Planta 12 h por horas", horas_dia=12, bloque_minimo=1,
-                        usa_ciclo_grupo=False, descuento="dias", por_horas=True, minimo_horas=2)
+        j = db.query(Turno).filter(Turno.sede_id == sede.id, Turno.nombre == "Planta 12 h por horas").first()             or Turno(sede_id=sede.id, nombre="Planta 12 h por horas", hora_entrada=time(7), hora_salida=time(19))
+        j.horas_jornada, j.bloque_minimo, j.fijo, j.dias_fijos = 12, 1, True, "0,1,2,3,4"
+        j.descuento, j.por_horas, j.minimo_horas = "dias", True, 2
         db.add(j)
         db.commit()
         u = db.get(Usuario, uid)
-        u.tipo_jornada_id = j.id
+        u.turno_id = j.id
         u.jefe_id = db.query(Usuario).filter(Usuario.email_personal == "laura@empresa.com").first().id             if db.query(Usuario).filter(Usuario.email_personal == "laura@empresa.com").first() else             db.query(Usuario).filter(Usuario.email == "laura@empresa.com").first().id
         db.commit()
         p = sincronizar_periodos(db, u)[0]
@@ -66,7 +67,7 @@ def test_descuento_por_jornada_y_vacaciones_por_horas():
     assert r.json()["por_horas"] and r.json()["horas"] == 4 and r.json()["dias_habiles"] == 0
     with SessionLocal() as db:
         assert saldo_periodo(db, db.get(PeriodoVacaciones, pid)).horas_disponible == 144 - 4
-        db.get(TipoJornada, jid).por_horas = False
+        db.get(Turno, jid).por_horas = False
         db.commit()
     # Sin vacaciones por horas solo se usan por horas las horas sueltas (140 h en jornada de 12 h -> 8 h), otro día
     d2 = d + timedelta(days=1)

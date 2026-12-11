@@ -9,7 +9,9 @@ from .. import importacion, reglas
 from ..config import settings
 from ..database import get_db
 from ..models import ROL_OFICINA, ROL_PLANTA, Sede, Usuario
-from ..security import auditar, hash_password, puede_usar_password, require_admin
+from ..security import auditar, hash_password, puede_usar_password, require_permiso
+
+require_admin = require_permiso("empleados.importar")  # Empleados → Importar
 from ..sedes import Alcance, alcance, jornada_por_defecto
 from ..services import saldo_periodo, sincronizar_periodos
 from .usuarios import _turno_oficina, _validar_sede

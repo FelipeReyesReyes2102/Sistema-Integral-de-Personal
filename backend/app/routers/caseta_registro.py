@@ -22,7 +22,8 @@ from sqlalchemy.orm import Session
 from .. import tipos_permiso
 from ..config import settings
 from ..database import get_db
-from ..models import TIPO_RETARDO, VALIDADO, MovimientoCaseta, Permiso, Usuario, es_admin
+from ..accesos import puede
+from ..models import TIPO_RETARDO, VALIDADO, MovimientoCaseta, Permiso, Usuario
 from ..security import auditar, get_current_user
 from ..sedes import ahora_en
 from ..vista_caseta import nombre_corto
@@ -85,8 +86,8 @@ def mi_qr(user: Usuario = Depends(get_current_user)):
 
 @router.get("/qr/{usuario_id}")
 def qr_de(usuario_id: int, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
-    """QR de un empleado para imprimir su gafete (solo GH de su sede)."""
-    if not es_admin(user):
+    """QR de un empleado para imprimir su gafete (quien edita empleados, en sus sedes)."""
+    if not puede(user, "empleados.editar"):
         raise HTTPException(403, "Solo GH puede ver el QR de otros empleados.")
     u = db.get(Usuario, usuario_id)
     if not u or u.sede_id not in _sedes(db, user):
@@ -105,7 +106,7 @@ def tarjetas(data: TarjetasIn, db: Session = Depends(get_db), user: Usuario = De
     """Datos para imprimir las tarjetas (gafetes) con foto y QR de varios empleados (solo GH de sus sedes).
 
     No depende de que la sede tenga el QR activo: GH puede imprimirlas antes de activarlo."""
-    if not es_admin(user):
+    if not puede(user, "empleados.editar"):
         raise HTTPException(403, "Solo GH puede imprimir las tarjetas de los empleados.")
     sedes = _sedes(db, user)
     usuarios = [u for u in db.scalars(select(Usuario).where(Usuario.id.in_(set(data.ids))).order_by(Usuario.nombre))

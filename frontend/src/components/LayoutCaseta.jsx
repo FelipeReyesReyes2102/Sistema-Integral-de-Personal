@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import { LogOut } from 'lucide-react'
 import { elegirSede, sedeActiva } from '../api'
@@ -32,7 +32,7 @@ export default function LayoutCaseta() {
       </header>
       <main className="app-caseta-contenido">
         <AvisosCaseta />
-        <Outlet />
+        <Suspense fallback={<div className="pagina-cargando">Cargando…</div>}><Outlet /></Suspense>
       </main>
       <footer className="app-caseta-pie">{user.nombre}</footer>
     </div>

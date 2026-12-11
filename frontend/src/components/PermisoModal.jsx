@@ -4,6 +4,7 @@ import { useAuth } from '../auth'
 import { esAdmin, TIPOS_NOMINA, TIPOS_PERMISO_SOLICITABLES, fmtFecha, hhmm, horasEntre, hoyISO, num, textoLimite } from '../utils'
 import FormularioOtek, { Campo } from './FormularioOtek'
 import SelectorJefe from './SelectorJefe'
+import { avisar } from './Dialogos'
 
 const HORARIO = {
   llegada_tarde: ['Hora de entrada del turno', 'Hora de llegada'],
@@ -113,7 +114,7 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
       if (permiso) await api(`/permisos/${permiso.id}`, { method: 'PUT', body })
       else if (varios) {
         const r = await api('/permisos/varios', { method: 'POST', body })
-        window.alert(`Se ${r.length === 1 ? 'creó 1 permiso' : `crearon ${r.length} permisos`}, uno por cada día laboral del rango. Tu jefe los aprueba todos juntos.`)
+        avisar(`Se ${r.length === 1 ? 'creó 1 permiso' : `crearon ${r.length} permisos`}, uno por cada día laboral del rango. Tu jefe los aprueba todos juntos.`, { tipo: 'exito', titulo: 'Permisos creados' })
       } else await api('/permisos', { method: 'POST', body })
       window.dispatchEvent(new Event('pendientes:refrescar'))
       onSaved()

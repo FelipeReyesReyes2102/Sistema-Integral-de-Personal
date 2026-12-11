@@ -9,6 +9,17 @@ import {
   CATEGORIAS, ESTADOS, ESTADOS_INCAPACIDAD, PERMISO_CAPA, TIPOS_INCAPACIDAD, TIPOS_NOMINA, fmtFecha, nombreTipo, hhmm, num,
 } from '../utils'
 
+/** Lo demás de ese día que no es una solicitud: cumpleaños, aniversario o salida tarde. `items`: [{cat, texto}] */
+export function DelDia({ items }) {
+  return (
+    <ul className="apr-det-dia">
+      {items.map((x, i) => (
+        <li key={i} style={{ '--c': CATEGORIAS[x.cat]?.color }}><IconoCategoria cat={x.cat} size={15} /> {x.texto}</li>
+      ))}
+    </ul>
+  )
+}
+
 export const rango = (d, h) => (!h || h === d ? fmtFecha(d) : `${fmtFecha(d)} – ${fmtFecha(h)}`)
 const plural = (n, s) => `${num(n)} ${s}${Number(n) === 1 ? '' : 's'}`
 const fechaHora = (x) => (x ? new Date(x).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : null)
@@ -60,18 +71,63 @@ export const estadoDe = (it, admin) => (it.s.falta_gh
   : { clase: it.s.estado, txt: (it.clase === 'incapacidades' && ESTADOS_INCAPACIDAD[it.s.estado]) || ESTADOS[it.s.estado] || it.s.estado })
 
 /**
+ * Vacaciones y home office (mismo diseño que la entrada y salida del día): tarjeta con barra de color, las fechas y los
+ * días a la derecha; abajo solo días, fechas, periodo (vacaciones), quién autorizó y el comentario. Sin firma.
+ */
+function Tarjeta({ it, est, notas, quien }) {
+  const s = it.s
+  const vac = it.clase === 'vacaciones'
+  const dias = vac ? (s.por_horas ? `${num(s.horas)} h` : plural(s.dias_habiles, 'día')) : plural(s.dias ?? 1, 'día')
+  // Quién la autorizó: el jefe y GH (si son distintos); pendiente, a quién le toca; rechazada, quién la negó
+  const jefe = s.aprobado_jefe_nombre
+  const gh = s.revisado_por_nombre
+  const autorizo = s.estado === 'validado'
+    ? ['Autorizó', jefe && gh && jefe !== gh ? `${jefe} (jefe) · ${gh} (GH)` : gh || jefe || s.aprobador_nombre || 'Administración']
+    : s.estado === 'rechazado' ? ['Rechazó', gh || jefe || '—']
+      : s.estado === 'cancelado' ? ['Autorizó', gh || jefe || '—']
+        : ['Lo autoriza', jefe ? `${jefe} (jefe) · falta GH` : s.aprobador_nombre || 'Administración']
+  const datos = [
+    [vac ? 'Días tomados' : 'Días', `${dias}${vac && s.por_horas ? ' (por horas)' : ''}`],
+    ['Fechas', rango(it.desde, it.hasta)],
+    vac && ['Periodo', s.periodo_nombre],
+    autorizo,
+  ].filter(Boolean)
+  return (
+    <>
+      {quien}
+      <section className="da-lado" style={{ '--c': it.color }}>
+        <div className="da-cab">
+          <i><IconoCategoria cat={it.cat} size={16} /></i>
+          <div>
+            <small>{it.etiqueta}{vac ? (s.periodo_nombre ? ` · ${s.periodo_nombre}` : '') : ' · Trabajo desde casa'}</small>
+            <b>{rango(it.desde, it.hasta)}</b>
+            <span>{est.txt}</span>
+          </div>
+          <em className="da-tiempo">{dias}</em>
+        </div>
+        <dl className="da-datos">
+          {datos.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || '—'}</dd></div>)}
+          <div className="da-ancho"><dt>Comentario</dt><dd>{it.comentario || 'Sin comentario'}</dd></div>
+          {notas.map(([k, v]) => <div key={k} className="da-ancho"><dt>{k}</dt><dd>{v}</dd></div>)}
+        </dl>
+      </section>
+    </>
+  )
+}
+
+/**
  * Ventana flotante con todo el detalle de una solicitud (vacaciones, home office, permiso, incapacidad o salida de
  * equipo): quién la pidió, fechas, duración, comentario, quién la aprobó o revisó, motivo del rechazo y firma.
  * - `it`: la solicitud ya normalizada (`normalizar`). Con `otras` (varias el mismo día) se puede cambiar entre ellas.
  * - `pie`: botones del pie (por omisión, «Cerrar»).
  */
-export default function DetalleSolicitud({ it, admin = false, onClose, pie = null, otras = null, onCambiar, rutaCalendario = null }) {
+export default function DetalleSolicitud({ it, admin = false, onClose, pie = null, otras = null, onCambiar, rutaCalendario = null, delDia = [] }) {
   const navigate = useNavigate()
   const [firma, setFirma] = useState(null)
   const s = it.s
   useEffect(() => {
     setFirma(null)
-    if (s.tiene_firma) api(`/${it.clase}/${s.id}/firma`).then((r) => setFirma(r.firma || '')).catch(() => setFirma(''))
+    if (s.tiene_firma && it.clase !== 'vacaciones' && s.tipo !== 'home_office') api(`/${it.clase}/${s.id}/firma`).then((r) => setFirma(r.firma || '')).catch(() => setFirma(''))
   }, [it.key])
 
   const est = estadoDe(it, admin)
@@ -105,6 +161,7 @@ export default function DetalleSolicitud({ it, admin = false, onClose, pie = nul
     (s.motivo_rechazo || s.motivo_rechazo_pendiente) && ['Motivo del rechazo', s.motivo_rechazo || 'Falta capturar el motivo'],
     s.cancelacion_solicitada && ['Pidió cancelarla', s.cancelacion_motivo || 'Sin motivo'],
   ].filter(Boolean)
+  const tarjeta = it.clase === 'vacaciones' || it.cat === 'home_office'
 
   return (
     <Modal titulo="Detalle de la solicitud" onClose={onClose}
@@ -119,6 +176,19 @@ export default function DetalleSolicitud({ it, admin = false, onClose, pie = nul
             ))}
           </div>
         )}
+        {delDia.length > 0 && <DelDia items={delDia} />}
+        {tarjeta ? <Tarjeta it={it} est={est} notas={notas} quien={(
+          <div className="apr-det-quien">
+            <Avatar usuario={{ id: s.usuario_id, nombre: it.nombre }} tam={40} />
+            <div>
+              <b>{it.nombre}</b>
+              {s.usuario_numero && <small>No. {s.usuario_numero}{s.usuario_departamento ? ` · ${s.usuario_departamento}` : ''}</small>}
+            </div>
+            <button className="btn btn-sm" onClick={() => navigate(rutaCalendario || `${admin ? '/empleados' : '/mi-equipo'}/${s.usuario_id}/vacaciones`)}>
+              <CalendarDays size={14} /> {rutaCalendario ? 'Ver en mi calendario' : 'Ver su calendario'}
+            </button>
+          </div>
+        )} /> : (<>
         <div className="apr-det-cab">
           <i className="apr-icono grande"><IconoCategoria cat={it.cat} size={22} /></i>
           <div>
@@ -155,6 +225,7 @@ export default function DetalleSolicitud({ it, admin = false, onClose, pie = nul
             </div>
           </dd>
         </div>
+        </>)}
       </div>
     </Modal>
   )

@@ -120,7 +120,7 @@ export default function SelectorEquipo({ actual = 'yo', anio, enFoto = false }) 
                     <Avatar usuario={m.usuario} tam={28} />
                     <span className="eqs-nombre"><b>{m.usuario.nombre}</b><small>{m.usuario.puesto || ' '}</small></span>
                     <Cifras tomados={m.dias_tomados} porAprobar={m.dias_solicitados}
-                      extra={<span className="eqs-quedan" title="Días disponibles del periodo actual">quedan {num(m.dias_restantes)}</span>} />
+                      extra={<span className="eqs-quedan" title={m.usuario.saldo_en_horas ? 'Horas disponibles del periodo actual' : 'Días disponibles del periodo actual'}>quedan {m.usuario.saldo_en_horas ? `${num(m.horas_restantes)} h` : num(m.dias_restantes)}</span>} />
                     <Cifras tomados={m.permisos_tomados} porAprobar={m.permisos_por_aprobar} />
                     <Cifras tomados={m.home_office_tomados} porAprobar={m.home_office_por_aprobar} />
                   </button>

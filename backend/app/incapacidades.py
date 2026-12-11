@@ -16,11 +16,12 @@ from . import correo
 from .database import SessionLocal
 from .models import (
     RECHAZADO, ROL_ADMIN, ROL_GERENCIA_GH, SOLICITADO, VALIDADO, AdminSede, ConsultaMedica, Incapacidad,
-    NotificacionCorreo, Usuario, es_medico,
+    NotificacionCorreo, Usuario,
 )
 from .schemas import IncapacidadIn, IncapacidadOut
 from .security import ahora
-from .sedes import admin_permite
+from .accesos import puede
+from .sedes import gestiona
 
 log = logging.getLogger(__name__)
 
@@ -45,15 +46,17 @@ def out(i: Incapacidad) -> IncapacidadOut:
 def puede_ver(user: Usuario, i: Incapacidad) -> bool:
     sede = i.usuario.sede_id if i.usuario else None
     from .services import es_jefe_de
-    return (i.usuario_id == user.id or i.aprobador_id == user.id or es_jefe_de(user, i.usuario)
-            or admin_permite(user, sede) or (es_medico(user) and user.sede_id == sede))
+    return (i.usuario_id == user.id or i.aprobador_id == user.id or es_jefe_de(user, i.usuario, ver=True)
+            or gestiona(user, sede, "aprobaciones.sede")
+            or (puede(user, "consultas.registrar") and user.sede_id == sede))
 
 
 def puede_validar(user: Usuario, i: Incapacidad) -> bool:
     if i.usuario_id == user.id:
         return False
     from .services import es_jefe_de
-    return i.aprobador_id == user.id or es_jefe_de(user, i.usuario) or admin_permite(user, i.usuario.sede_id if i.usuario else None)
+    return (i.aprobador_id == user.id or es_jefe_de(user, i.usuario)
+            or gestiona(user, i.usuario.sede_id if i.usuario else None, "aprobaciones.sede"))
 
 
 def texto(i: Incapacidad) -> str:
@@ -132,7 +135,7 @@ def _correo_de(u: Usuario | None) -> str | None:
 
 
 def gh_de_sede(db: Session, sede_id: int | None) -> list[Usuario]:
-    """GH de la sede y Gerencia GH que la tiene asignada."""
+    """GH de la sede y Gerencia GH que la tiene asignada (por rol, no por la función «aprobaciones.sede»)."""
     asignados = select(AdminSede.usuario_id).where(AdminSede.sede_id == sede_id)
     q = select(Usuario).where(Usuario.activo.is_(True), or_(
         (Usuario.rol.in_((ROL_ADMIN, ROL_GERENCIA_GH))) & (Usuario.sede_id == sede_id),

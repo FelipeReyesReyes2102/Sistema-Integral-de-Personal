@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, LayoutGrid, Rows3 } from 'lucide-react'
-import { EscenaAnioNuevo, EscenaDescanso, EscenaHomeOffice, EscenaNavidad, EscenaPermiso, EscenaPlaya } from './IlustracionesDia'
+import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, LayoutGrid, LogOut, Rows3 } from 'lucide-react'
+import { EscenaAniversario, EscenaAnioNuevo, EscenaDescanso, EscenaHomeOffice, EscenaNavidad, EscenaPermiso, EscenaPlaya } from './IlustracionesDia'
 import IconoCategoria from './IconoCategoria'
-import { CATEGORIAS, DIAS_SEMANA, ESTADOS, MESES, eventosPorFecha, estiloEstado, estiloEvento, fmtFecha, hoyISO, nombreCorto, parseISO, textoCumple, toISO, PERMISO_CAPA } from '../utils'
+import { AZUL_OTRO_PERIODO, CATEGORIAS, DIAS_SEMANA, ESTADOS, MESES, eventosPorFecha, estiloEstado, estiloEvento, fmtFecha, hoyISO, nombreCorto, parseISO, textoCumple, toISO, PERMISO_CAPA } from '../utils'
 
 // Nombre y la inicial del apellido: «Ana López Ruiz» → «Ana L.»
 const nombreEquipo = (n) => { const [a, b] = nombreCorto(n || '').split(' '); return b ? `${a} ${b[0]}.` : a || '' }
 
-const PRIORIDAD = ['incapacidad', 'vacaciones', 'home_office', 'otro_permiso', 'salida_intermedia', 'salida_temprana', 'llegada_tarde', 'consulta', 'consulta_medica']
+const PRIORIDAD = ['incapacidad', 'vacaciones', 'home_office', 'otro_permiso', 'salida_intermedia', 'salida_temprana', 'llegada_tarde', 'consulta', 'consulta_medica', 'hora_extra']
 
 /**
  * Calendario interactivo.
@@ -19,6 +19,7 @@ const PRIORIDAD = ['incapacidad', 'vacaciones', 'home_office', 'otro_permiso', '
  * - Los días anteriores a hoy no se pueden seleccionar: solo se consultan (historial).
  * - Fines de semana, días de descanso y festivos no se pueden elegir como inicio ni fin (el rango sí los cruza).
  * - `franjas`: [{desde, hasta, color, nombre}] fondo claro de cada periodo vacacional, para ver dónde cambia.
+ * - `turnoDe(fecha)`: {nombre, clase, horario} del turno que le toca ese día según el rol de su grupo (vista por mes).
  * - `maxDias`: días laborales disponibles; al elegir el segundo día no se puede pasar de ese límite.
  * - `fechaMax`: último día que se puede seleccionar (vencimiento del periodo: aniversario + 18 meses).
  * - `foco`: categoría resaltada (sus días palpitan y el resto se atenúa).
@@ -35,7 +36,7 @@ const PRIORIDAD = ['incapacidad', 'vacaciones', 'home_office', 'otro_permiso', '
  */
 export default function YearCalendar({ anio, onAnio, datos, seleccion, onSeleccion, onDia, foco, onFoco, franjas = [],
   maxDias = null, fechaMax = null, compacto = false, aniversario = null, vistaInicial = 'anio', bajoBarra = null, enBarra = null, arrastrar = false,
-  onVista, irA = null, personas = null, vistaGeneral = null, soloGeneral = false }) {
+  onVista, irA = null, personas = null, vistaGeneral = null, soloGeneral = false, turnoDe = null }) {
   const equipo = !!personas
   const [vista, setVista] = useState(vistaInicial)
   const [mes, setMes] = useState(new Date().getMonth())
@@ -84,8 +85,9 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
   const todos = eventosPorFecha(datos)
   // foco: una categoría ("vacaciones") o una categoría con estado ("vacaciones:solicitado")
   const [focoCat, focoEstado] = (foco || '').split(':')
-  const eventosDe = (f) => (todos[f] || []).filter((e) => !foco
-    || ((focoCat === e.cat || (focoCat === 'consulta' && e.cat === 'consulta_medica') || (focoCat === 'permisos' && e.permiso))
+  // La entrada y salida a tiempo no se pintan (solo sus incidencias), salvo que se elija su capa
+  const eventosDe = (f) => (todos[f] || []).filter((e) => (!foco ? !(e.lado && !e.incidencia)
+    : (focoCat === e.cat || (focoCat === 'consulta' && e.cat === 'consulta_medica') || (focoCat === 'permisos' && e.permiso))
       && (!focoEstado || e.estado === focoEstado)))
   const anios = Array.from({ length: 7 }, (_, i) => new Date().getFullYear() - 4 + i)
 
@@ -303,7 +305,7 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
     if (f === hoy) clases.push('cd-hoy')
     // Mis vacaciones: los días que faltan del año en un tono vivo; los que ya pasaron, tenues
     if (arrastrar && f > hoy) clases.push('cd-falta')
-    // Vacaciones de un periodo anterior al actual: en gris
+    // Vacaciones de un periodo anterior al actual: en azul marino casi negro
     if (arrastrar && p?.cat === 'vacaciones' && p.anterior) clases.push('cd-anterior')
     if (equipo && evs.length) clases.push('cd-equipo')
     if (cumples[f]) clases.push('cd-cumple')
@@ -320,7 +322,9 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
     const fr = franjaDe(f)
     if (fr) clases.push('cd-franja')
     if (fr && fr.desde === f) clases.push('cd-franja-inicio')
-    const estilo = p && !enRango(f) && !equipo ? estiloEvento(p.cat, p.estado) : fr ? { '--franja': fr.color } : undefined
+    const estilo = p && !enRango(f) && !equipo
+      ? estiloEvento(p.cat, p.estado, p.cat === 'vacaciones' && p.anterior ? AZUL_OTRO_PERIODO : undefined)
+      : fr ? { '--franja': fr.color } : undefined
     // Mis vacaciones: un solo icono, el de lo propio (mi evento, mi aniversario o mi cumpleaños; si no, el festivo);
     // todo lo demás (otros eventos, cumpleaños y aniversarios del personal) va como puntos de color abajo del número
     const marcas = arrastrar ? [
@@ -473,7 +477,10 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
               if (anioNuevo) clases.push('con-anionuevo')
               const ho = !!evCuadro
               // Día de descanso sin nada más: escena de hamaca y la luna con el número
-              const descanso = arrastrar && noLab.has(f) && !evs.length && !festivos[f]
+              // Mi aniversario en la empresa (sin vacaciones, permiso ni festivo ese día): medalla con los años cumplidos
+              const aniv = arrastrar && !evCuadro && !festivos[f] && esAniversario(f)
+              if (aniv) clases.push('con-aniv')
+              const descanso = !aniv && arrastrar && noLab.has(f) && !evs.length && !festivos[f]
               if (descanso) clases.push('con-desc')
               return (
                 <div key={f} className={clases.join(' ')} onClick={() => clicDia(f)}
@@ -482,6 +489,11 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
                   style={fr || ho ? { ...(fr ? { '--franja': fr.color } : {}), ...(ho ? { '--cuadro': CATEGORIAS[evCuadro.cat]?.color } : {}) } : undefined}
                   title={arrastrar ? undefined : fr?.nombre}>
                   <span className="zoom-num">{Number(f.slice(8))}</span>
+                  {turnoDe && !noLab.has(f) && !evCuadro && !festivos[f] && (() => {
+                    // Rol de turnos: qué turno me toca ese día
+                    const t = turnoDe(f)
+                    return t && <span className={`zoom-turno ${t.clase}`} title={t.horario}>{t.nombre}</span>
+                  })()}
                   {conIlustracion && (
                     // Vacaciones (playa) y home office: la escena llena el cuadro; en gris mientras espera, a color al aprobarse
                     <span className={`zoom-fondo ${aprobado ? 'a-color' : 'en-gris'}`} aria-hidden="true">
@@ -497,6 +509,11 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
                   {anioNuevo && (
                     <span className="zoom-fondo a-color" aria-hidden="true"><EscenaAnioNuevo /></span>
                   )}
+                  {aniv && (
+                    <span className="zoom-fondo a-color" aria-hidden="true">
+                      <EscenaAniversario anios={Number(/(\d+)\s*año/.exec(aniversario.titulo || '')?.[1]) || null} />
+                    </span>
+                  )}
                   {fiesta && !navidad && !anioNuevo && (
                     <span className="zoom-deco a-color" aria-hidden="true"><IconoCategoria cat="festivo" size={34} /></span>
                   )}
@@ -506,19 +523,22 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
                       {aprobado ? <Check size={12} strokeWidth={3.4} /> : <Clock size={12} strokeWidth={3} />}
                     </span>
                   )}
-                  {fr && fr.desde === f && <span className="zoom-chip franja-chip">Inicia {fr.nombre}</span>}
+                  {/* Mi aniversario: el inicio de periodo va en la franja de abajo, como en los demás días con escena */}
+                  {aniv
+                    ? <span className="zoom-chip base aniv-pie"><IconoCategoria cat="aniversario" size={11} /> <span className="zc-txt">{fr && fr.desde === f ? `Inicia ${fr.nombre}` : 'Aniversario'}</span></span>
+                    : fr && fr.desde === f && <span className="zoom-chip franja-chip">Inicia {fr.nombre}</span>}
                   {arrastrar && (() => {
                     // Mis vacaciones: cumpleaños y aniversarios solo como iconos en la esquina (con cuántos hay);
                     // los nombres se ven al pasar el mouse o al elegir el día
                     const cs = cumples[f] || []
-                    // Con el filtro de cumpleaños o de aniversarios solo se ve el icono de ese
-                    const nAniv = focoCat === 'cumpleanos' ? 0 : cs.filter((c) => c.tipo === 'aniversario').length + (esAniversario(f) ? 1 : 0)
-                    const nCumple = focoCat === 'aniversario' ? 0 : cs.filter((c) => c.tipo !== 'aniversario').length
+                    // Siempre se ven los dos; con el filtro de cumpleaños o de aniversarios el otro va más tenue
+                    const nAniv = cs.filter((c) => c.tipo === 'aniversario').length + (esAniversario(f) ? 1 : 0)
+                    const nCumple = cs.filter((c) => c.tipo !== 'aniversario').length
                     if (!nAniv && !nCumple) return null
                     return (
                       <span className="zoom-festejos" aria-label={[nCumple && `${nCumple} cumpleaños`, nAniv && `${nAniv} aniversario${nAniv === 1 ? '' : 's'}`].filter(Boolean).join(' y ')}>
-                        {nCumple > 0 && <span className="zf cumple"><IconoCategoria cat="cumpleanos" size={13} />{nCumple > 1 && <b>{nCumple}</b>}</span>}
-                        {nAniv > 0 && <span className="zf aniv"><IconoCategoria cat="aniversario" size={13} />{nAniv > 1 && <b>{nAniv}</b>}</span>}
+                        {nCumple > 0 && <span className={`zf cumple ${focoCat === 'aniversario' ? 'tenue' : ''}`}><IconoCategoria cat="cumpleanos" size={13} />{nCumple > 1 && <b>{nCumple}</b>}</span>}
+                        {nAniv > 0 && <span className={`zf aniv ${focoCat === 'cumpleanos' ? 'tenue' : ''}`}><IconoCategoria cat="aniversario" size={13} />{nAniv > 1 && <b>{nAniv}</b>}</span>}
                       </span>
                     )
                   })()}
@@ -553,7 +573,10 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
                   {!equipo && evs.map((e, i) => {
                     // Con arrastre (Mis vacaciones): pendiente en naranja con reloj y aprobado en verde con palomita
                     // En la franja de un permiso va el icono de permiso (la hojita)
-                    const icono = e === evCuadro ? <IconoCategoria cat={e === evPerm ? 'otro_permiso' : e.cat} size={12} />
+                    // Llegar tarde y salir temprano: su icono en un circulito (reloj naranja, salida verde) para saber de qué es
+                    const icono = e === evPerm && e.cat === 'llegada_tarde' ? <i className="zoom-tipo tarde"><Clock size={10} strokeWidth={2.8} /></i>
+                      : e === evPerm && e.cat === 'salida_temprana' ? <i className="zoom-tipo salida"><LogOut size={10} strokeWidth={2.8} /></i>
+                      : e === evCuadro ? <IconoCategoria cat={e === evPerm ? 'otro_permiso' : e.cat} size={12} />
                       : arrastrar && e.estado === 'solicitado' ? <Clock size={11} strokeWidth={2.6} />
                       : arrastrar && e.estado === 'validado' ? <CircleCheck size={11} strokeWidth={2.6} />
                       : <IconoCategoria cat={e.cat} size={11} />
@@ -561,7 +584,7 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
                       <>
                         {/* Mis vacaciones: los permisos solo dicen «Permiso» (sin el tipo ni la hora) */}
                         {icono} {arrastrar && e.permiso ? 'Permiso' : CATEGORIAS[e.cat]?.label || e.tipo_nombre}
-                        {!(arrastrar && e.permiso) && e.hora_inicio && !['vacaciones', 'home_office'].includes(e.cat) ? ` · ${e.hora_inicio}` : ''}
+                        {!(arrastrar && e.permiso) && e.hora_inicio && !['vacaciones', 'home_office'].includes(e.cat) ? ` · ${e.cat === 'salida_tarde' ? e.hora_fin : e.hora_inicio}` : ''}
                         {e.estado === 'solicitado' ? (arrastrar ? ' · En espera' : ' (pendiente)') : e.estado === 'borrador' ? ' (borrador)' : ''}
                       </>
                     )
@@ -569,10 +592,12 @@ export default function YearCalendar({ anio, onAnio, datos, seleccion, onSelecci
                     return arrastrar
                       ? (
                         <span key={i} className={`zoom-chip evento ${e.estado === 'solicitado' ? 'en-espera' : ''} ${e === evCuadro ? 'base' : ''}`}
-                          style={e === evCuadro ? { background: e.permiso ? PERMISO_CAPA.color : CATEGORIAS[e.cat]?.color, color: '#fff' } : estiloEstado(e.cat, e.estado)}>{contenido}</span>
+                          style={e === evCuadro ? { background: e.permiso ? PERMISO_CAPA.color : e.cat === 'vacaciones' && e.anterior ? AZUL_OTRO_PERIODO
+                            : CATEGORIAS[e.cat]?.color, color: '#fff' } : estiloEstado(e.cat, e.estado)}>{contenido}</span>
                       )
                       : (
-                        <button key={i} type="button" className="zoom-chip evento" style={estiloEvento(e.cat, e.estado)}
+                        <button key={i} type="button" className="zoom-chip evento"
+                          style={estiloEvento(e.cat, e.estado, e.cat === 'vacaciones' && e.anterior ? AZUL_OTRO_PERIODO : undefined)}
                           title="Ver detalles" onClick={(ev) => { ev.stopPropagation(); onDia?.(f) }}>{contenido}</button>
                       )
                   })}

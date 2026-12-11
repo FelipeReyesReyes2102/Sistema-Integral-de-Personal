@@ -9,6 +9,8 @@
   Un ingreso sin permiso (llegada tarde) no cuenta hasta que se autoriza su ingreso por retardo; mientras, aparece
   como pendiente.
 - Cada registro guarda a la persona de caseta que lo hizo (la que tocó su nombre al iniciar su turno).
+- Un ingreso que no procede (llegada tarde sin permiso) tiene dos caminos: pedir la aprobación del jefe (solicitud de
+  ingreso por retardo) o que caseta lo deje entrar escribiendo por qué; esa justificación se ve en su entrada del día.
 """
 from datetime import date, datetime, time, timedelta
 
@@ -45,6 +47,7 @@ class AccesoEmpleadoIn(BaseModel):
     tipo: str = Field(pattern="^(entrada|salida)$")
     codigo: str | None = Field(None, max_length=200)    # QR del empleado
     usuario_id: int | None = None                        # elegido en la búsqueda por nombre
+    justificacion: str | None = Field(None, max_length=500)  # ingreso sin permiso que caseta deja pasar: por qué
 
 
 def _ultimo_mov(db: Session, u: Usuario, ahora_local: datetime) -> MovimientoCaseta | None:
@@ -132,6 +135,9 @@ def _revision(db: Session, u: Usuario, permiso, valido: bool, texto: str, tipo: 
     p = permiso
     from .. import tipos_permiso
     return {"tipo": tipo, "con_permiso": valido, "mensaje": texto, "usuario_id": u.id,
+            # Una entrada que no procede la puede dejar pasar caseta con una justificación (salvo si ya hay una
+            # solicitud de ingreso por retardo esperando al jefe)
+            "puede_justificar": tipo == "entrada" and not valido and "esperando autorización" not in texto,
             "permiso": {"id": p.id, "tipo": p.tipo, "tipo_nombre": tipos_permiso.nombre(db, u.sede_id, p.tipo),
                         "hora_inicio": _hhmm(p.hora_inicio), "hora_fin": _hhmm(p.hora_fin)} if p else None}
 
@@ -156,11 +162,24 @@ def acceso_empleado(data: AccesoEmpleadoIn, db: Session = Depends(get_db), user:
             and abs(datetime.combine(previo.fecha, previo.hora) - ahora_local) <= DOBLE_ESCANEO):
         return {**_fila_mov(db, previo), "mensaje": previo.detalle, "repetido": True}
     permiso, valido, texto = decidir_acceso(db, u, ahora_local, data.tipo)
+    justificacion = " ".join((data.justificacion or "").split())
     if not valido:
-        raise HTTPException(422, texto)
+        if data.tipo != "entrada" or not justificacion:
+            raise HTTPException(422, texto)
+        if "esperando autorización" in texto:
+            raise HTTPException(422, texto)
+        if len(justificacion) < 5:
+            raise HTTPException(422, "Escribe por qué lo dejas entrar.")
+        texto = f"Ingreso sin permiso autorizado por caseta. Motivo: {justificacion}"
+    else:
+        justificacion = None
     m = _guardar(db, user, sede_id=u.sede_id, clase="persona", tipo=data.tipo, usuario_id=u.id,
                  permiso_id=permiso.id if permiso else None, con_permiso=True, detalle=texto,
-                 fecha=ahora_local.date(), hora=ahora_local.time())
+                 fecha=ahora_local.date(), hora=ahora_local.time(), justificacion=justificacion)
+    if justificacion:
+        auditar(db, "ingreso_autorizado_caseta", usuario_id=u.id, actor_id=user.id,
+                detalle=f"movimiento {m.id} · {m.fecha:%d/%m/%Y} {m.hora:%H:%M} · {justificacion}")
+        db.commit()
     return {**_fila_mov(db, m), "mensaje": texto, "repetido": False}
 
 

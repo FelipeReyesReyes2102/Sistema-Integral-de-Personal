@@ -3,6 +3,7 @@ import { Eye, EyeOff, FileSpreadsheet, Upload } from 'lucide-react'
 import { api } from '../api'
 import Modal from './Modal'
 import { ROLES, fmtFecha } from '../utils'
+import { confirmar } from './Dialogos'
 
 const ESTADOS = { nuevo: ['Nuevo', 'validado'], existe: ['Ya existe', 'borrador'], error: ['Con error', 'rechazado'] }
 
@@ -54,7 +55,7 @@ export default function ImportarEmpleados({ onClose, onImportado }) {
         <>
           <button className="btn" onClick={onClose}>Cancelar</button>
           <button className="btn btn-primary" disabled={!previa || !previa.resumen.nuevo || !passwordOk || trabajando}
-            onClick={() => window.confirm(`¿Dar de alta a ${previa.resumen.nuevo} empleado(s) en ${previa.sede}?`) && enviar(true)}>
+            onClick={async () => await confirmar(`¿Dar de alta a ${previa.resumen.nuevo} empleado(s) en ${previa.sede}?`) && enviar(true)}>
             <Upload size={15} /> {trabajando ? 'Procesando…' : `Dar de alta ${previa?.resumen.nuevo || ''}`}
           </button>
         </>

@@ -7,10 +7,11 @@ import VistaGeneral from '../components/VistaGeneral'
 import Modal from '../components/Modal'
 import PermisoModal from '../components/PermisoModal'
 import VacacionesModal from '../components/VacacionesModal'
+import { colorTurno } from '../components/RolTurnos'
 import YearCalendar from '../components/YearCalendar'
 import PanelSolicitud from '../components/PanelSolicitud'
 import PasosCadena from '../components/PasosCadena'
-import { SALIDAS_EQUIPO, CATEGORIAS, PERMISO_CAPA, esPermisoCat, esAdmin as esAdminFn, ESTADOS, TIPOS_NOMINA, TIPOS_PERMISO_SOLICITABLES, ESTADOS_INCAPACIDAD, diaMes, nombreTipo, eventosPorFecha, estiloEstado, estiloEvento, fmtFecha, hhmm, hoyISO, num, parseISO, toISO, MESES } from '../utils'
+import { AZUL_OTRO_PERIODO, SALIDAS_EQUIPO, CATEGORIAS, PERMISO_CAPA, esPermisoCat, esAdmin as esAdminFn, ESTADOS, TIPOS_NOMINA, TIPOS_PERMISO_SOLICITABLES, ESTADOS_INCAPACIDAD, diaMes, nombreTipo, eventosPorFecha, estiloEstado, estiloEvento, cantSaldo, enHoras, fmtFecha, hhmm, hoyISO, num, parseISO, toISO, MESES } from '../utils'
 import EventosDia, { ContenidoDia } from '../components/EventosDia'
 import MiTurno from '../components/MiTurno'
 import Avatar from '../components/Avatar'
@@ -19,6 +20,7 @@ import DetalleConsulta from '../components/DetalleConsulta'
 import SalidaEquipoModal from '../components/SalidaEquipoModal'
 import FormatoEquipo from '../components/FormatoEquipo'
 import { claseSituacion } from '../components/TablaSalidas'
+import { confirmar, avisar } from '../components/Dialogos'
 
 // Color de cada periodo vacacional: el calendario pinta sus días con un tono claro de este color
 const COLORES_PERIODO = ['#f9a825', '#7e57c2', '#00897b', '#d81b60', '#0288d1', '#ef6c00']
@@ -64,6 +66,20 @@ export default function MisVacaciones({ usuarioId }) {
   const navigate = useNavigate()
   const esAdmin = esAdminFn(user)
   const soloLectura = !!usuarioId && !esAdmin // jefe consultando a su personal
+  // Rol de turnos de mi grupo: qué turno me toca cada día (solo en mi propio calendario)
+  const [miRol, setMiRol] = useState(null)
+  useEffect(() => {
+    if (usuarioId) return setMiRol(null)
+    api(`/rol/mio?anio=${anio}`).then(setMiRol).catch(() => setMiRol(null))
+  }, [anio, usuarioId])
+  const turnoDe = useMemo(() => {
+    if (!miRol?.grupo) return null
+    return (f) => {
+      const t = miRol.turnos.find((x) => x.id === miRol.dias[f])
+      return t ? { nombre: t.nombre, clase: colorTurno(miRol.turnos, t.id),
+        horario: `${t.nombre}: ${t.hora_entrada}–${t.hora_salida}${miRol.cambios.includes(f) ? ' (cambio en el rol)' : ''}` } : null
+    }
+  }, [miRol])
   const q = usuarioId ? { usuario_id: usuarioId } : undefined
 
   useEffect(() => {
@@ -116,6 +132,9 @@ export default function MisVacaciones({ usuarioId }) {
   const esGeneral = periodoSolicitud === 'general'
   const periodoElegido = periodos.find((p) => p.id === periodoSolicitud)
   const diasGeneral = periodosConSaldo.reduce((t, p) => t + p.dias_disponible, 0)
+  // Con la política de horas activa su saldo se muestra en horas; si no, en días
+  const enH = enHoras(empleado, periodos)
+  const horasGeneral = periodosConSaldo.reduce((t, p) => t + p.horas_disponible, 0)
   // No se pueden pedir días después del vencimiento del periodo (aniversario + 18 meses); en General, el más lejano
   const fechaMax = esGeneral
     ? periodosConSaldo.reduce((m, p) => (p.fecha_vencimiento > m ? p.fecha_vencimiento : m), '') || null
@@ -132,7 +151,7 @@ export default function MisVacaciones({ usuarioId }) {
 
   // Tramos del calendario que corresponden a cada periodo (de un aniversario al siguiente), más el próximo
   const franjas = useMemo(() => {
-    const orden = [...periodos].sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio))
+    const orden = periodos.filter((p) => !p.futuro).sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio))
     const hoy = toISO(new Date())
     const out = orden.map((p, i) => ({
       desde: p.fecha_inicio,
@@ -157,19 +176,9 @@ export default function MisVacaciones({ usuarioId }) {
   const verAnivs = !!usuarioId || user?.ver_aniversarios !== false
   const cumplesVisibles = useMemo(() => (calendario?.cumpleanos || [])
     .filter((c) => (c.tipo === 'aniversario' ? verAnivs : verCumples)), [calendario, verCumples, verAnivs])
-  // Vacaciones de periodos anteriores al actual: van en gris en el calendario para distinguirlas
-  const idPeriodoActual = useMemo(() => {
-    const sel = periodos.find((p) => p.id === periodoSel)
-    if (sel) return sel.id
-    return [...periodos].sort((a, b) => b.fecha_inicio.localeCompare(a.fecha_inicio))[0]?.id ?? null
-  }, [periodos, periodoSel])
-  const calendarioVisible = useMemo(() => {
-    if (!calendario) return calendario
-    const anteriores = new Set(vacaciones.filter((v) => idPeriodoActual && v.periodo_id !== idPeriodoActual).map((v) => v.id))
-    const vacs = Object.fromEntries(Object.entries(calendario.vacaciones || {})
-      .map(([f, v]) => [f, anteriores.has(v.id) ? { ...v, anterior: true } : v]))
-    return { ...calendario, vacaciones: vacs, cumpleanos: cumplesVisibles }
-  }, [calendario, cumplesVisibles, vacaciones, idPeriodoActual])
+  // Las vacaciones de otros periodos (no el que está en curso) ya vienen marcadas del servidor: van en gris
+  const calendarioVisible = useMemo(() => (calendario ? { ...calendario, cumpleanos: cumplesVisibles } : calendario),
+    [calendario, cumplesVisibles])
 
   // Aniversario de ingreso en el año mostrado: resaltado (renueva el periodo de vacaciones) salvo que lo oculte
   const aniversario = useMemo(() => {
@@ -178,7 +187,7 @@ export default function MisVacaciones({ usuarioId }) {
     const [m, d] = [Number(fi.slice(5, 7)), Number(fi.slice(8, 10))]
     const dia = m === 2 && d === 29 && new Date(anio, 1, 29).getMonth() !== 1 ? 28 : d
     const anios = anio - Number(fi.slice(0, 4))
-    return { fecha: toISO(new Date(anio, m - 1, dia)), titulo: `Aniversario: ${anios} año${anios === 1 ? '' : 's'} en la empresa · inicia el Periodo ${anio}` }
+    return { anios, fecha: toISO(new Date(anio, m - 1, dia)), titulo: `Aniversario: ${anios} año${anios === 1 ? '' : 's'} en la empresa · inicia el Periodo ${anio}` }
   }, [empleado?.fecha_ingreso, anio])
 
   // Vista General del calendario: solo lo propio (una fila, con su aniversario y su cumpleaños)
@@ -233,13 +242,13 @@ export default function MisVacaciones({ usuarioId }) {
     window.dispatchEvent(new Event('pendientes:refrescar'))
   }
 
-  async function accion(ruta, metodo = 'POST', confirmar) {
-    if (confirmar && !window.confirm(confirmar)) return
+  async function accion(ruta, metodo = 'POST', pregunta) {
+    if (pregunta && !await confirmar(pregunta, { peligro: true })) return
     try {
       await api(ruta, { method: metodo })
       refrescar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 
@@ -349,7 +358,7 @@ export default function MisVacaciones({ usuarioId }) {
   // Franja única y compacta: datos del usuario (ingreso, nómina y turno) y balance de vacaciones
   const avisoVence = porVencer && (
     <div className="mv-aviso vencido" title="Después de 18 meses los días no usados se pierden">
-      Usa antes del {fmtFecha(porVencer.fecha_vencimiento, false)} tus {num(porVencer.dias_disponible)} día(s) del {porVencer.nombre}
+      Usa antes del {fmtFecha(porVencer.fecha_vencimiento, false)} tus {cantSaldo(enH, porVencer.horas_disponible, porVencer.dias_disponible)} del {porVencer.nombre}
       {diasParaVencer !== null && ` (faltan ${diasParaVencer} días)`}
     </div>
   )
@@ -393,11 +402,11 @@ export default function MisVacaciones({ usuarioId }) {
         <span className="mv-saldo-ico" title="Balance de vacaciones"><TreePalm size={17} /></span>
         {periodoSel === 'general' ? (
           <>
-            <div className="mv-numero"><b>{num(diasGeneral)}</b><span>días disponibles<small>Suma de tus periodos con saldo</small></span></div>
+            <div className="mv-numero"><b>{num(enH ? horasGeneral : diasGeneral)}</b><span>{enH ? 'horas' : 'días'} disponibles<small>Suma de tus periodos con saldo</small></span></div>
             <div className="mv-saldo-barra mv-reparto">
               {periodosConSaldo.map((p, i) => (
                 <span key={p.id} style={{ '--c': colorPeriodo(p) }} title={`Vence el ${fmtFecha(p.fecha_vencimiento, false)}`}>
-                  <i /> {p.nombre} <b>{num(p.dias_disponible)} d</b>{i === 0 ? <span className="muted"> · se usa primero</span> : null}
+                  <i /> {p.nombre} <b>{enH ? `${num(p.horas_disponible)} h` : `${num(p.dias_disponible)} d`}</b>{i === 0 ? <span className="muted"> · se usa primero</span> : null}
                 </span>
               ))}
               {avisoVence}
@@ -406,12 +415,12 @@ export default function MisVacaciones({ usuarioId }) {
         ) : periodo ? (
           <>
             <div className="mv-numero" title={[
-              `${num(diasLey)} días por antigüedad${esPlanta ? ' (de 12 h)' : ''}`,
-              tomadosAntes > 0 && `${num(aDias(tomadosAntes))} tomados antes del sistema`,
-              extra > 0 && `+${num(aDias(extra))} de ajuste`,
+              enH ? `${num(periodo.horas_otorgadas)} h por antigüedad` : `${num(diasLey)} días por antigüedad`,
+              tomadosAntes > 0 && `${enH ? `${num(tomadosAntes)} h` : num(aDias(tomadosAntes))} tomados antes del sistema`,
+              extra > 0 && `+${enH ? `${num(extra)} h` : num(aDias(extra))} de ajuste`,
             ].filter(Boolean).join(' · ')}>
-              <b>{num(periodo.dias_disponible)}</b>
-              <span>de {num(diasLey + aDias(extra))} días disponibles
+              <b>{num(enH ? periodo.horas_disponible : periodo.dias_disponible)}</b>
+              <span>de {enH ? `${num(periodo.horas_otorgadas + extra)} horas` : `${num(diasLey + aDias(extra))} días`} disponibles
                 {(() => {
                   const limite = vence12(periodo.fecha_vencimiento)
                   const extra = periodo.vigente && hoyISO() > limite
@@ -419,34 +428,35 @@ export default function MisVacaciones({ usuarioId }) {
                     ? <small className={extra ? 'mv-vence-extra' : ''}
                         title={extra ? `En los 6 meses extra desde el ${fmtFecha(limite, false)}` : `Con 6 meses extra: hasta el ${fmtFecha(periodo.fecha_vencimiento, false)}`}>
                         Vencen el {fmtFecha(extra ? periodo.fecha_vencimiento : limite, false)}</small>
+                    : periodo.futuro ? <small>Empieza el {fmtFecha(periodo.fecha_inicio, false)}</small>
                     : <small>Vencieron el {fmtFecha(periodo.fecha_vencimiento, false)}</small>
                 })()}</span>
             </div>
             <div className="mv-saldo-barra">
               <div className="mv-barra" role="img"
-                aria-label={`${num(periodo.dias_disponible)} disponibles, ${num(periodo.dias_solicitado)} por aprobar, ${num(tomados)} tomados`}>
+                aria-label={`${cantSaldo(enH, periodo.horas_disponible, periodo.dias_disponible)} disponibles, ${cantSaldo(enH, periodo.horas_solicitado, periodo.dias_solicitado)} por aprobar, ${cantSaldo(enH, periodo.horas_validado + tomadosAntes, tomados)} tomados`}>
                 {/* Orden: disponibles, por aprobar y tomados (como la leyenda) */}
-                <div className="c-disp" style={{ width: pct(periodo.horas_disponible) }} title={`${num(periodo.dias_disponible)} disponibles`} />
-                <div className="c-soli" style={{ width: pct(periodo.horas_solicitado) }} title={`${num(periodo.dias_solicitado)} por aprobar`} />
+                <div className="c-disp" style={{ width: pct(periodo.horas_disponible) }} title={`${cantSaldo(enH, periodo.horas_disponible, periodo.dias_disponible)} disponibles`} />
+                <div className="c-soli" style={{ width: pct(periodo.horas_solicitado) }} title={`${cantSaldo(enH, periodo.horas_solicitado, periodo.dias_solicitado)} por aprobar`} />
                 <div className="c-borr" style={{ width: pct(periodo.horas_borrador) }} />
-                <div className="c-tom" style={{ width: pct(periodo.horas_validado + tomadosAntes) }} title={`${num(tomados)} tomados`} />
+                <div className="c-tom" style={{ width: pct(periodo.horas_validado + tomadosAntes) }} title={`${cantSaldo(enH, periodo.horas_validado + tomadosAntes, tomados)} tomados`} />
                 <div className="c-perd" style={{ width: pct(periodo.horas_perdidas) }} />
               </div>
               <div className="mv-leyenda filtros">
                 <button type="button" className={filtroSaldo === 'solicitado' ? 'activo' : ''} aria-pressed={filtroSaldo === 'solicitado'}
                   onClick={() => filtrarSaldo('solicitado')} title="Marcar en el calendario las vacaciones por aprobar">
-                  <i className="c-soli" /> Por aprobar <b>{num(periodo.dias_solicitado)}</b>
+                  <i className="c-soli" /> Por aprobar <b>{enH ? `${num(periodo.horas_solicitado)} h` : num(periodo.dias_solicitado)}</b>
                 </button>
-                {borrador > 0 && <span><i className="c-borr" /> Borrador <b>{num(borrador)}</b></span>}
+                {borrador > 0 && <span><i className="c-borr" /> Borrador <b>{enH ? `${num(periodo.horas_borrador)} h` : num(borrador)}</b></span>}
                 <button type="button" className={filtroSaldo === 'validado' ? 'activo' : ''} aria-pressed={filtroSaldo === 'validado'}
                   onClick={() => filtrarSaldo('validado')} title="Marcar en el calendario las vacaciones tomadas">
-                  <i className="c-tom" /> Tomados <b>{num(tomados)}</b>
+                  <i className="c-tom" /> Tomados <b>{enH ? `${num(periodo.horas_validado + tomadosAntes)} h` : num(tomados)}</b>
                 </button>
-                {periodo.dias_perdidos > 0 && <span><i className="c-perd" /> Perdidos <b>{num(periodo.dias_perdidos)}</b></span>}
+                {periodo.dias_perdidos > 0 && <span><i className="c-perd" /> Perdidos <b>{enH ? `${num(periodo.horas_perdidas)} h` : num(periodo.dias_perdidos)}</b></span>}
               </div>
-              {!periodo.vigente && (
+              {!periodo.vigente && !periodo.futuro && (
                 <div className="mv-aviso vencido">
-                  {periodo.dias_perdidos > 0 ? `Periodo vencido: se perdieron ${num(periodo.dias_perdidos)} día(s)` : 'Periodo vencido'}
+                  {periodo.dias_perdidos > 0 ? `Periodo vencido: se perdieron ${cantSaldo(enH, periodo.horas_perdidas, periodo.dias_perdidos)}` : 'Periodo vencido'}
                 </div>
               )}
               {avisoVence}
@@ -510,7 +520,7 @@ export default function MisVacaciones({ usuarioId }) {
             onSeleccion={soloLectura ? undefined : (s) => { setSeleccion(s); setFormAbierto(false) }}
             onDia={(f) => setModal({ tipo: 'dia', fecha: f })}
             franjas={franjasVisibles} aniversario={verAnivs ? aniversario : null}
-            foco={foco} irA={irA}
+            foco={foco} irA={irA} turnoDe={turnoDe}
             vistaGeneral={({ anio: a, mes: m, escala, irMes }) => (
               <VistaGeneral anio={a} mes={m} escala={escala} irMes={irMes} foco={foco} filas={filaGeneral} festivos={calendario?.festivos || []}
                 onDia={(f) => setModal({ tipo: 'dia', fecha: f })} />
@@ -529,6 +539,9 @@ export default function MisVacaciones({ usuarioId }) {
                   <span className="ley-estados">
                     <i style={estiloEstado('vacaciones', 'validado')}><Check size={11} strokeWidth={3.4} /></i> Aprobado
                     <i style={estiloEstado('vacaciones', 'solicitado')}><Clock size={11} strokeWidth={3} /></i> Pendiente
+                    <span className="ley-anterior" title="Vacaciones de un periodo que no es el que está en curso">
+                      <i style={{ background: AZUL_OTRO_PERIODO, color: '#fff' }}><TreePalm size={11} strokeWidth={2.6} /></i> Periodo anterior
+                    </span>
                   </span>
                 </div>
               </>
@@ -601,7 +614,12 @@ export default function MisVacaciones({ usuarioId }) {
           festivo={(calendario?.festivos || []).find((x) => x.fecha === modal.fecha)?.nombre}
           descanso={(calendario?.no_laborables || []).includes(modal.fecha)}
           persona={usuarioId ? empleado?.nombre : null} onClose={() => setModal(null)}
-          cumpleanos={(calendario?.cumpleanos || []).filter((c) => c.fecha === modal.fecha)}
+          cumpleanos={[
+            // Mi aniversario también va en la lista de aniversarios del día (primero), junto con los del personal
+            ...(aniversario?.fecha === modal.fecha && empleado ? [{ tipo: 'aniversario', propio: true, usuario_id: empleado.id,
+              nombre: empleado.nombre, tiene_foto: empleado.tiene_foto, puesto: empleado.puesto, anios: aniversario.anios, fecha: modal.fecha }] : []),
+            ...(calendario?.cumpleanos || []).filter((c) => c.fecha === modal.fecha && !(c.tipo === 'aniversario' && c.usuario_id === empleado?.id)),
+          ]}
           aniversario={aniversario?.fecha === modal.fecha ? aniversario.titulo : null} />
       )}
       {modal?.tipo === 'consulta' && (

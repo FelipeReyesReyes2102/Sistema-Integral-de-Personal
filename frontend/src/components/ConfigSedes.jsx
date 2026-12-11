@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Building2, CloudDownload, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
 import { api } from '../api'
+import { confirmar } from './Dialogos'
 
 const ZONAS = [
   'America/Mexico_City', 'America/Monterrey', 'America/Tijuana', 'America/Cancun', 'America/Hermosillo',
@@ -33,7 +34,7 @@ export default function ConfigSedes() {
   }
 
   async function eliminar(s) {
-    if (!window.confirm(`¿Eliminar la sede ${s.nombre}? Se borran también sus jornadas, turnos, grupos, festivos y tipos de permiso. No se puede deshacer.`)) return
+    if (!await confirmar(`¿Eliminar la sede ${s.nombre}? Se borran también sus turnos, grupos, festivos y tipos de permiso. No se puede deshacer.`, { peligro: true })) return
     setMsg(null)
     try {
       await api(`/sedes/${s.id}`, { method: 'DELETE' })

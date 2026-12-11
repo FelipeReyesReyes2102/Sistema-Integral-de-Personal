@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { KeyRound, Plus, ShieldOff, Smartphone, UserCheck, Users } from 'lucide-react'
 import { api } from '../api'
+import { confirmar } from './Dialogos'
 
 const fecha = (v) => (v ? new Date(v).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : '—')
 
@@ -101,7 +102,7 @@ export default function ConfigCaseta() {
                   <button className="btn btn-sm" disabled={ocupado} title="Genera un código nuevo para activar (o volver a activar) este dispositivo"
                     onClick={() => hacer(() => api(`/admin/caseta/dispositivos/${x.id}/codigo`, { method: 'POST' }))}><KeyRound size={14} /> Código</button>{' '}
                   <button className="btn btn-sm" disabled={ocupado}
-                    onClick={() => window.confirm(`¿Revocar «${x.nombre}»? Dejará de mostrar la lista y se cerrarán las sesiones abiertas en él.`)
+                    onClick={async () => await confirmar(`¿Revocar «${x.nombre}»? Dejará de mostrar la lista y se cerrarán las sesiones abiertas en él.`, { peligro: true })
                       && hacer(() => api(`/admin/caseta/dispositivos/${x.id}`, { method: 'DELETE' }))}><ShieldOff size={14} /> Revocar</button>
                 </td>
               </tr>

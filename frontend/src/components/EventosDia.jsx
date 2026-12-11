@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Ban, CircleCheck, Clock, Lock, Undo2, UserCheck } from 'lucide-react'
 import { api } from '../api'
-import { CATEGORIAS, ESTADOS, RESULTADOS_CONSULTA, diaMes, fmtFecha, hoyISO, nombreCorto, nombreTipo, hhmm, num } from '../utils'
+import { CATEGORIAS, ESTADOS, RESULTADOS_CONSULTA, diaMes, fmtFecha, fmtMinutos, hoyISO, minutosEntre, nombreCorto, nombreTipo, hhmm, num } from '../utils'
 import Modal from './Modal'
 import Avatar from './Avatar'
 import IconoCategoria from './IconoCategoria'
@@ -149,6 +149,18 @@ function Evento({ e, acciones }) {
     if (e.id) recargar()
   }, [e.cat, e.id])
 
+  // Horas de más: «+2 h extra» o «+1 h reposición» (sin consulta al backend)
+  if (e.cat === 'hora_extra') {
+    return (
+      <div className="ev-card ev-practica" style={{ borderLeftColor: cat.color }}>
+        <Fila k="Evento" v={<span className="ev-evento" style={{ color: cat.color }}><IconoCategoria cat={e.cat} size={22} /> {e.tipo_nombre}</span>} />
+        <Fila k="Horas" v={`+${num(e.horas)} h ${e.destino === 'tiempo' ? 'reposición' : 'extra'}`} />
+        <Fila k="Horario" v={`${e.hora_inicio} a ${e.hora_fin}`} />
+        <Fila k="Estatus" v={e.confirmada ? 'Confirmada por el jefe' : 'Autorizada por GH; falta confirmar las horas reales'} />
+      </div>
+    )
+  }
+
   // Vacaciones y permisos: ficha práctica (evento, tipo, fecha, motivo y estatus)
   if (e.cat !== 'consulta' && e.cat !== 'incapacidad') {
     const esVac = e.cat === 'vacaciones'
@@ -168,8 +180,8 @@ function Evento({ e, acciones }) {
                 : ['llegada_tarde', 'salida_temprana', 'no_asistir_a_planta'].includes(d.tipo) ? diaPermiso(d.fecha)
                   : `${diaPermiso(d.fecha)} · ${hhmm(d.hora_inicio)} a ${hhmm(d.hora_fin)} (${num(d.horas)} h)`} />
             {/* La hora y cuánto tiempo es respecto al horario */}
-            {d.tipo === 'llegada_tarde' && <Fila k="Hora de entrada" v={`${hhmm(d.hora_fin)} · ${num(d.horas)} h después del horario`} />}
-            {d.tipo === 'salida_temprana' && <Fila k="Hora de salida" v={`${hhmm(d.hora_inicio)} · ${num(d.horas)} h antes del horario`} />}
+            {d.tipo === 'llegada_tarde' && <Fila k="Hora de entrada" v={`${hhmm(d.hora_fin)} · ${fmtMinutos(minutosEntre(hhmm(d.hora_inicio), hhmm(d.hora_fin)))} después del horario`} />}
+            {d.tipo === 'salida_temprana' && <Fila k="Hora de salida" v={`${hhmm(d.hora_inicio)} · ${fmtMinutos(minutosEntre(hhmm(d.hora_inicio), hhmm(d.hora_fin)))} antes del horario`} />}
             <Fila k="Motivo" v={(esVac ? d.comentario : d.motivo) || '—'} />
           </>
         )}

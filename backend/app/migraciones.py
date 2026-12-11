@@ -11,9 +11,10 @@ from .database import Base
 
 
 def actualizar_esquema(engine: Engine) -> list[str]:
+    nuevas = set(Base.metadata.tables) - set(inspect(engine).get_table_names())
     Base.metadata.create_all(bind=engine)
     insp = inspect(engine)
-    agregadas: list[str] = []
+    agregadas: list[str] = [f"tabla {t}" for t in sorted(nuevas)]
     with engine.begin() as conn:
         for tabla in Base.metadata.sorted_tables:
             columnas = {c["name"]: c for c in insp.get_columns(tabla.name)}
@@ -58,11 +59,58 @@ def actualizar_esquema(engine: Engine) -> list[str]:
 def _normalizar_departamentos(conn: Connection):
     """Pasa los departamentos de empleados y permisos al catálogo fijo (idempotente).
     Los valores que no tienen equivalencia se dejan como están para revisarlos a mano."""
-    from .departamentos import DEPARTAMENTOS, normalizar
+    from .departamentos import DEPARTAMENTOS, invalidar, normalizar
+    nombres = [n for (n,) in conn.execute(text("SELECT nombre FROM departamentos")).all()]
+    if not nombres:  # primera vez: el catálogo inicial
+        for n in DEPARTAMENTOS:
+            conn.execute(text("INSERT INTO departamentos (nombre, activo) VALUES (:n, :a)"), {"n": n, "a": True})
+        nombres = list(DEPARTAMENTOS)
+        invalidar()
+    # Antes cada área era de un grupo y sus jefes solo atendían a esa área en ese grupo: pasan a encargados del área
+    # en ese grupo (areas_grupo_jefes); en subgrupos_jefes serían jefes de toda el área en todos los grupos
+    conn.execute(text(
+        "INSERT INTO areas_grupo_jefes (subgrupo_id, grupo_id, usuario_id) SELECT sj.subgrupo_id, sg.grupo_id, sj.usuario_id "
+        "FROM subgrupos_jefes sj JOIN subgrupos sg ON sg.id = sj.subgrupo_id WHERE sg.grupo_id IS NOT NULL AND NOT EXISTS ("
+        "SELECT 1 FROM areas_grupo_jefes x WHERE x.subgrupo_id = sj.subgrupo_id AND x.grupo_id = sg.grupo_id "
+        "AND x.usuario_id = sj.usuario_id)"))
+    conn.execute(text("DELETE FROM subgrupos_jefes WHERE subgrupo_id IN (SELECT id FROM subgrupos WHERE grupo_id IS NOT NULL)"))
+    # Las áreas ya no van dentro de un grupo: son de la sede (las del mismo nombre en una sede se juntan)
+    conn.execute(text("UPDATE subgrupos SET sede_id = (SELECT g.sede_id FROM grupos g WHERE g.id = subgrupos.grupo_id) "
+                      "WHERE sede_id IS NULL AND grupo_id IS NOT NULL"))
+    vistos: dict[tuple, int] = {}
+    for sg_id, sede_id, valor in conn.execute(text("SELECT id, sede_id, nombre FROM subgrupos ORDER BY id")).all():
+        llave = (sede_id, " ".join(valor.lower().split()))
+        if llave not in vistos:
+            vistos[llave] = sg_id
+            continue
+        conn.execute(text("UPDATE usuarios SET subgrupo_id = :n WHERE subgrupo_id = :v"), {"n": vistos[llave], "v": sg_id})
+        conn.execute(text("INSERT INTO subgrupos_jefes (subgrupo_id, usuario_id) SELECT :n, usuario_id FROM subgrupos_jefes "
+                          "WHERE subgrupo_id = :v AND usuario_id NOT IN (SELECT usuario_id FROM subgrupos_jefes WHERE subgrupo_id = :n)"),
+                     {"n": vistos[llave], "v": sg_id})
+        conn.execute(text("DELETE FROM subgrupos_jefes WHERE subgrupo_id = :v"), {"v": sg_id})
+        conn.execute(text("INSERT INTO areas_grupo_jefes (subgrupo_id, grupo_id, usuario_id) SELECT :n, grupo_id, usuario_id "
+                          "FROM areas_grupo_jefes a WHERE a.subgrupo_id = :v AND NOT EXISTS (SELECT 1 FROM areas_grupo_jefes x "
+                          "WHERE x.subgrupo_id = :n AND x.grupo_id = a.grupo_id AND x.usuario_id = a.usuario_id)"),
+                     {"n": vistos[llave], "v": sg_id})
+        conn.execute(text("DELETE FROM areas_grupo_jefes WHERE subgrupo_id = :v"), {"v": sg_id})
+        conn.execute(text("DELETE FROM subgrupos WHERE id = :v"), {"v": sg_id})
+    conn.execute(text("UPDATE subgrupos SET grupo_id = NULL WHERE grupo_id IS NOT NULL"))
+    # Áreas de los grupos: son departamentos. Las que no están se agregan al catálogo y el área toma su nombre
+    from .departamentos import ORTOGRAFIA, clave
+    for sg_id, sede_id, valor in conn.execute(text("SELECT id, sede_id, nombre FROM subgrupos")).all():
+        nombre = normalizar(valor, nombres)
+        if nombre is None:
+            nombre = ORTOGRAFIA.get(clave(valor), " ".join(valor.split()))
+            conn.execute(text("INSERT INTO departamentos (nombre, activo) VALUES (:n, :a)"), {"n": nombre, "a": True})
+            nombres.append(nombre)
+            invalidar()
+        if nombre != valor and not conn.execute(text("SELECT 1 FROM subgrupos WHERE sede_id = :g AND nombre = :n"),
+                                                {"g": sede_id, "n": nombre}).first():
+            conn.execute(text("UPDATE subgrupos SET nombre = :n WHERE id = :i"), {"n": nombre, "i": sg_id})
     for tabla in ("usuarios", "permisos"):
         for (valor,) in conn.execute(text(f"SELECT DISTINCT departamento FROM {tabla} WHERE departamento IS NOT NULL")).all():
-            nuevo = None if not valor.strip() else normalizar(valor)
-            if valor in DEPARTAMENTOS or (valor.strip() and nuevo is None):
+            nuevo = None if not valor.strip() else normalizar(valor, nombres)
+            if valor in nombres or (valor.strip() and nuevo is None):
                 continue
             conn.execute(text(f"UPDATE {tabla} SET departamento = :n WHERE departamento = :v"), {"n": nuevo, "v": valor})
 
@@ -118,6 +166,54 @@ def _migrar_datos(conn: Connection, agregadas: list[str], insp=None):
                 "n": valores.get("CORREO_REMITENTE_NOMBRE"), "h": valores.get("CORREO_SMTP_HOST"),
                 "p": int(valores.get("CORREO_SMTP_PUERTO") or 587), "s": valores.get("CORREO_SMTP_SEGURIDAD"),
                 "u": valores.get("CORREO_SMTP_USUARIO"), "pw": valores.get("CORREO_SMTP_PASSWORD")})
+    if "usuarios.fecha_baja" in agregadas:
+        # Los que ya estaban inactivos: el día que se desactivaron según la bitácora
+        conn.execute(text("UPDATE usuarios SET fecha_baja = (SELECT CAST(max(a.fecha) AS DATE) FROM auditoria a"
+                          " WHERE a.usuario_id = usuarios.id AND a.evento = 'usuario_desactivado') WHERE NOT activo"))
+    if "tabla tipos_empleado" in agregadas:
+        # Catálogo de tipos de empleado: Administrativo y Operaciones en cada sede; quien configuraba las reglas de
+        # vacaciones también lo configura
+        for (sede_id,) in conn.execute(text("SELECT id FROM sedes")).all():
+            for clave, nombre, operativo in (("administrativo", "Administrativo", False), ("operaciones", "Operaciones", True)):
+                existe = conn.execute(text("SELECT 1 FROM tipos_empleado WHERE sede_id = :s AND clave = :c"),
+                                      {"s": sede_id, "c": clave}).first()
+                if not existe:
+                    conn.execute(text("INSERT INTO tipos_empleado (sede_id, clave, nombre, operativo, activo) "
+                                      "VALUES (:s, :c, :n, :o, :a)"), {"s": sede_id, "c": clave, "n": nombre, "o": operativo, "a": True})
+        conn.execute(text("UPDATE tipos_usuario SET permisos = permisos || ',configuracion.tipos_empleado' "
+                          "WHERE permisos LIKE '%configuracion.vacaciones%' AND permisos NOT LIKE '%configuracion.tipos_empleado%'"))
+    if "turnos.fijo" in agregadas:
+        # Va antes de clasificar el tipo de empleado: ese paso usa turnos.fijo
+        # Oficina trabaja los mismos días cada semana (lunes a viernes); sus horas por semana se capturan en Turnos
+        conn.execute(text("UPDATE turnos SET fijo = TRUE, dias_fijos = '0,1,2,3,4' WHERE lower(nombre) LIKE 'oficina%'"))
+    if "usuarios.tipo_empleado_id" in agregadas:
+        # Cada quien queda con el tipo que ya le tocaba: operaciones si su turno es variable (o, sin turno, si es de
+        # planta); administrativo si su turno es fijo
+        conn.execute(text(
+            "UPDATE usuarios SET tipo_empleado_id = (SELECT t.id FROM tipos_empleado t WHERE t.sede_id = usuarios.sede_id "
+            "AND t.clave = CASE WHEN COALESCE((SELECT NOT tu.fijo FROM turnos tu WHERE tu.id = usuarios.turno_id), "
+            "usuarios.rol = 'planta') THEN 'operaciones' ELSE 'administrativo' END) WHERE sede_id IS NOT NULL"))
+    if "turnos.bloque_minimo" in agregadas:
+        # Tipos de jornada → turnos: cada turno toma las reglas de la jornada de su sede de su mismo tipo
+        # (fijo = la de lunes a viernes; variable = la del ciclo del grupo)
+        for col in ("bloque_minimo", "descuento", "por_horas", "minimo_horas"):
+            conn.execute(text(
+                f"UPDATE turnos SET {col} = (SELECT j.{col} FROM tipos_jornada j WHERE j.sede_id = turnos.sede_id "
+                "AND j.activo AND j.usa_ciclo_grupo = (NOT turnos.fijo) ORDER BY j.id LIMIT 1) "
+                "WHERE EXISTS (SELECT 1 FROM tipos_jornada j WHERE j.sede_id = turnos.sede_id AND j.activo "
+                "AND j.usa_ciclo_grupo = (NOT turnos.fijo))"))
+    if "turnos.en_rol" in agregadas:
+        # Oficina no es un turno del rol de los grupos de planta
+        conn.execute(text("UPDATE turnos SET en_rol = FALSE WHERE lower(nombre) LIKE 'oficina%'"))
+    if "tabla rol_cambios" in agregadas:
+        # Función nueva «Rol de turnos»: la tienen los tipos de usuario que ya configuraban los grupos
+        conn.execute(text("UPDATE tipos_usuario SET permisos = permisos || ',configuracion.rol' "
+                          "WHERE permisos LIKE '%configuracion.grupos%' AND permisos NOT LIKE '%configuracion.rol%'"))
+    if "tabla horas_extra" in agregadas:
+        # Módulo nuevo «Horas extra»: lo tienen los tipos de usuario que ya aprobaban las solicitudes de la sede
+        for f in ("horas_extra.pedir", "horas_extra.aprobar", "horas_extra.reporte", "horas_extra.deuda"):
+            conn.execute(text(f"UPDATE tipos_usuario SET permisos = permisos || ',{f}' "
+                              f"WHERE permisos LIKE '%aprobaciones.sede%' AND permisos NOT LIKE '%{f}%'"))
     if "usuarios.email_personal" in agregadas:
         # Planta no tiene correo corporativo: el correo que tenían pasa a ser su correo personal
         conn.execute(text("UPDATE usuarios SET email_personal = email, email = NULL WHERE rol = 'planta' AND email IS NOT NULL"))
@@ -191,9 +287,37 @@ def _ajustes_idempotentes(conn: Connection):
     # Un administrador con sedes adicionales pasa a Gerencia GH (GH solo administra su sede)
     conn.execute(text("UPDATE usuarios SET rol = 'gerencia_gh' WHERE rol = 'admin' "
                       "AND id IN (SELECT usuario_id FROM admin_sedes)"))
+    # Pasos de vacaciones: la columna se agregó sin llave foránea; en Postgres se borra en cascada con su solicitud
+    if conn.dialect.name == "postgresql":
+        existe = conn.execute(text("SELECT 1 FROM pg_constraint WHERE conname = 'solicitud_pasos_vacacion_id_fkey'")).first()
+        if not existe:
+            conn.execute(text("DELETE FROM solicitud_pasos WHERE vacacion_id IS NOT NULL AND vacacion_id NOT IN "
+                              "(SELECT id FROM solicitudes_vacaciones)"))
+            conn.execute(text("ALTER TABLE solicitud_pasos ADD CONSTRAINT solicitud_pasos_vacacion_id_fkey FOREIGN KEY "
+                              "(vacacion_id) REFERENCES solicitudes_vacaciones(id) ON DELETE CASCADE"))
+        # Tipo de usuario creado por GH: la columna se agregó sin llave foránea
+        existe = conn.execute(text("SELECT 1 FROM pg_constraint WHERE conname = 'usuarios_tipo_usuario_id_fkey'")).first()
+        if not existe:
+            conn.execute(text("UPDATE usuarios SET tipo_usuario_id = NULL WHERE tipo_usuario_id IS NOT NULL AND "
+                              "tipo_usuario_id NOT IN (SELECT id FROM tipos_usuario)"))
+            conn.execute(text("ALTER TABLE usuarios ADD CONSTRAINT usuarios_tipo_usuario_id_fkey FOREIGN KEY "
+                              "(tipo_usuario_id) REFERENCES tipos_usuario(id) ON DELETE SET NULL"))
+    # Políticas de conversión por horas: una por tipo de empleado en cada sede. Operaciones queda como estaba
+    # (activa si la sede usaba la equivalencia en horas); administrativo, en días (con 8 h por día da lo mismo)
+    for sede_id, equivalencia in conn.execute(text("SELECT id, equivalencia_horas FROM sedes")).all():
+        for tipo, activa in (("operaciones", bool(equivalencia)), ("administrativo", False)):
+            existe = conn.execute(text("SELECT 1 FROM politicas_horas WHERE sede_id = :s AND tipo_empleado = :t"),
+                                  {"s": sede_id, "t": tipo}).first()
+            if not existe:
+                conn.execute(text("INSERT INTO politicas_horas (sede_id, tipo_empleado, nombre, activa, horas_por_dia, "
+                                  "por_horas, minimo_horas) VALUES (:s, :t, :n, :a, 8, :f, 1)"),
+                             {"s": sede_id, "t": tipo, "n": NOMBRE_POLITICA_HORAS[tipo], "a": activa, "f": False})
     # TI dejó de ser un tipo de usuario: es la casilla "puede_ti" (vacaciones como oficinas)
     conn.execute(text("UPDATE usuarios SET rol = 'oficina', puede_ti = :si WHERE rol = 'ti'"), {"si": True})
 
+
+NOMBRE_POLITICA_HORAS = {"operaciones": "Conversión por horas · Operaciones",
+                         "administrativo": "Conversión por horas · Administrativo"}
 
 # Jornadas iniciales de cada sede: (nombre, horas por día, bloque mínimo de días seguidos, ¿ciclo del grupo?)
 JORNADAS_BASE = [("Oficina", 8, 6, False), ("Planta 12 h", 12, 4, True)]

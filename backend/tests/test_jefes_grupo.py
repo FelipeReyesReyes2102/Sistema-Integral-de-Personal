@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 
 from app.database import SessionLocal
-from app.models import Grupo, GrupoJefe, Usuario
+from app.models import Subgrupo, Grupo, GrupoJefe, Usuario
 from app.security import hash_password
 from app.sedes import sede_principal
 from app.seed import main as seed
@@ -92,14 +92,14 @@ def test_areas_con_sus_jefes():
     admin = entrar("admin@empresa.com", "Admin123")
     admin.put(f"/api/grupos/{gid}/jefes", json={"usuario_ids": [ids["j1"]]})
     with SessionLocal() as db:
-        for sg in db.get(Grupo, gid).subgrupos:
+        for sg in db.query(Subgrupo).filter(Subgrupo.nombre == "Calidad").all():
             db.delete(sg)
         db.commit()
-    r = admin.post(f"/api/grupos/{gid}/subgrupos", json={"nombre": "Calidad"})
+    r = admin.post("/api/areas", json={"nombre": "Calidad"})
     assert r.status_code == 201, r.text
-    assert admin.post(f"/api/grupos/{gid}/subgrupos", json={"nombre": "Calidad"}).status_code == 409
-    area = next(a for a in r.json()["subgrupos"] if a["nombre"] == "Calidad")
-    # Solo personal de planta de la sede (pasa al grupo si no estaba); jefes válidos de la sede
+    assert admin.post("/api/areas", json={"nombre": "calidad"}).status_code == 409
+    area = r.json()
+    # Solo personal de planta de la sede (conserva su grupo, aunque no tenga); jefes válidos de la sede
     assert admin.put(f"/api/subgrupos/{area['id']}/miembros", json={"usuario_ids": [ids["noj"]]}).status_code == 400
     with SessionLocal() as db:
         db.get(Usuario, ids["emp"]).grupo_id = None
@@ -107,10 +107,14 @@ def test_areas_con_sus_jefes():
     assert admin.put(f"/api/subgrupos/{area['id']}/jefes", json={"usuario_ids": [ids["noj"]]}).status_code == 400
     admin.put(f"/api/subgrupos/{area['id']}/jefes", json={"usuario_ids": [ids["otro"]]})
     r = admin.put(f"/api/subgrupos/{area['id']}/miembros", json={"usuario_ids": [ids["emp"]]})
-    a = next(x for x in r.json()["subgrupos"] if x["id"] == area["id"])
-    assert a["total_miembros"] == 1 and [j["nombre"] for j in a["jefes"]] == ["Ciro Jefe Ajeno"]
+    a = r.json()
+    assert a["total_miembros"] == 1 and a["por_grupo"] == {"Sin grupo": 1}
+    assert [j["nombre"] for j in a["jefes"]] == ["Ciro Jefe Ajeno"]
     with SessionLocal() as db:
-        assert db.get(Usuario, ids["emp"]).grupo_id == gid  # entró al grupo al asignarle el área
+        e = db.get(Usuario, ids["emp"])
+        assert e.grupo_id is None and e.departamento == "Calidad"  # el área no lo mete a un grupo
+        e.grupo_id = gid
+        db.commit()
 
     # Eva (área Calidad) queda con el jefe del área, ya no con el del grupo
     me = entrar("gj-5@o-tek.com", PWD).get("/api/auth/me").json()

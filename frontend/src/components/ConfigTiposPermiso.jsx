@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ListChecks, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
+import { CalendarRange, Clock, GitBranch, Gauge, ListChecks, Plus, Save, Trash2, X } from 'lucide-react'
 import { api } from '../api'
 import { textoLimite } from '../utils'
+import { confirmar } from './Dialogos'
 
 const NUEVO = {
   nombre: '', modalidad: 'horas', pide_nomina: true, limite_cantidad: '', limite_unidad: 'dias', limite_periodo: '',
@@ -18,6 +19,13 @@ export default function ConfigTiposPermiso() {
 
   const cargar = () => api('/tipos-permiso').then(setTipos).catch((e) => setMsg({ ok: false, t: e.message }))
   useEffect(() => { cargar(); api('/flujos').then(setFlujos).catch(() => {}) }, [])
+  // El panel flotante se cierra con Esc
+  useEffect(() => {
+    if (!edicion) return undefined
+    const tecla = (ev) => { if (ev.key === 'Escape') setEdicion(null) }
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [!!edicion])
   if (!tipos) return <div className="card" style={{ marginTop: 24 }}>{msg ? <div className="alerta error">{msg.t}</div> : 'Cargando…'}</div>
 
   const setE = (k) => (e) => setEdicion({ ...edicion, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
@@ -45,18 +53,19 @@ export default function ConfigTiposPermiso() {
       if (e.id) await api(`/tipos-permiso/${e.id}`, { method: 'PUT', body })
       else await api('/tipos-permiso', { method: 'POST', body })
       setEdicion(null)
-      aviso({ ok: true, t: `Tipo de permiso "${body.nombre}" guardado.` })
+      aviso({ ok: true, t: `Tipo de permiso «${body.nombre}» guardado.` })
     } catch (err) {
       setMsg({ ok: false, t: err.message })
     }
   }
 
   async function borrar(t) {
-    if (!window.confirm(`¿Eliminar el tipo de permiso "${t.nombre}"?`)) return
+    if (!await confirmar(`¿Eliminar el tipo de permiso "${t.nombre}"?`, { peligro: true })) return
     setMsg(null)
     try {
       await api(`/tipos-permiso/${t.id}`, { method: 'DELETE' })
-      aviso({ ok: true, t: `Tipo "${t.nombre}" eliminado.` })
+      setEdicion(null)
+      aviso({ ok: true, t: `Tipo «${t.nombre}» eliminado.` })
     } catch (err) {
       setMsg({ ok: false, t: err.message })
     }
@@ -67,54 +76,64 @@ export default function ConfigTiposPermiso() {
     flujo_id: t.flujo_id ?? '',
   })
 
+  const activos = tipos.filter((t) => t.activo).length
   return (
-    <div className="card" style={{ marginTop: 24 }}>
-      <h3 className="fila" style={{ gap: 8, marginBottom: 6 }}><ListChecks size={18} /> Tipos de permiso</h3>
-      <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
-        Agrega los permisos que usa la sede y define cuántos días (u horas) se permiten <b>por mes</b>, <b>por año</b> o
-        en total. Los tipos base no se eliminan: desactívalos si la sede no los usa. Un tipo con solicitudes registradas solo
-        se puede desactivar.
-      </p>
-      <div className="tabla-wrap">
-        <table className="tabla">
-          <thead><tr><th>Permiso</th><th>Se pide por</th><th>Tiempo en nómina</th><th>Límite</th><th>Máx. por solicitud</th><th>Aprobación</th><th>Estado</th><th /></tr></thead>
-          <tbody>
-            {tipos.map((t) => (
-              <tr key={t.id} className={edicion?.id === t.id ? 'tp-editando' : ''} style={{ opacity: t.activo ? 1 : 0.5 }}>
-                <td>
-                  <span className="reg-icono" style={{ background: t.color, width: 10, height: 10, marginRight: 6, display: 'inline-block', borderRadius: 3 }} />
-                  <b>{t.nombre}</b>{t.base && <span className="muted"> (base)</span>}
-                  {t.en_uso > 0 && <div className="muted" style={{ fontSize: 11 }}>{t.en_uso} solicitud(es)</div>}
-                </td>
-                <td>{t.modalidad === 'dias' ? 'Días (rango de fechas)' : 'Horas (un día, con horario)'}</td>
-                <td>{t.modalidad === 'horas' && t.pide_nomina ? 'Lo indica el empleado' : <span className="muted">No aplica</span>}</td>
-                <td>{textoLimite(t)}</td>
-                <td>{t.modalidad === 'dias' ? `${t.max_dias_solicitud || 31} día(s)` : <span className="muted">—</span>}</td>
-                <td>{t.flujo_nombre || <span className="muted">Como la sede</span>}</td>
-                <td>{t.activo ? 'Activo' : 'Inactivo'}</td>
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  <button className="icon-btn" title="Editar" disabled={!!edicion} onClick={() => editar(t)}><Pencil size={14} /></button>{' '}
-                  {!t.base && <button className="icon-btn rojo" title="Eliminar" disabled={!!edicion} onClick={() => borrar(t)}><Trash2 size={14} /></button>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <div className="card tpl">
+      <div className="tpl-cab">
+        <div>
+          <h3 className="fila" style={{ gap: 8, margin: 0 }}><ListChecks size={18} /> Tipos de permiso</h3>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            {activos} de {tipos.length} activos. Elige uno para ver y cambiar cómo se pide, su límite y quién lo aprueba.
+          </p>
+        </div>
+        <button className="btn btn-primary btn-sm" onClick={() => { setMsg(null); setEdicion({ ...NUEVO }) }}><Plus size={14} /> Agregar tipo de permiso</button>
       </div>
-      {!edicion && <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => setEdicion({ ...NUEVO })}><Plus size={14} /> Agregar tipo de permiso</button>}
-      {edicion && <FormularioTipo edicion={edicion} setE={setE} conLimite={conLimite} flujos={flujos}
-        onGuardar={guardar} onCancelar={() => setEdicion(null)} />}
-      <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
-        En permisos por horas, el límite cuenta <b>permisos</b> (cada solicitud es uno) u <b>horas</b>. En permisos por días cuenta los
-        días laborales. Se toman en cuenta los borradores, las solicitudes pendientes y las validadas.
+
+      <div className="tpl-lista">
+        {tipos.map((t) => (
+          <button key={t.id} type="button" className={`tpl-tarjeta ${edicion?.id === t.id ? 'elegida' : ''} ${t.activo ? '' : 'inactiva'}`}
+            onClick={() => { setMsg(null); editar(t) }}>
+            <span className="tpl-color" style={{ background: t.color }} />
+            <span className="tpl-info">
+              <span className="tpl-nombre">
+                <b>{t.nombre}</b>
+                <span className={`pill ${t.activo ? 'validado' : 'borrador'}`}>{t.activo ? 'Activo' : 'Inactivo'}</span>
+              </span>
+              <span className="tpl-datos">
+                <span>{t.modalidad === 'dias' ? <CalendarRange size={12} /> : <Clock size={12} />} {t.modalidad === 'dias' ? 'Por días' : 'Por horas'}</span>
+                <span><Gauge size={12} /> {textoLimite(t)}</span>
+                <span><GitBranch size={12} /> {t.flujo_nombre || 'Como la sede'}</span>
+              </span>
+              <small className="muted">
+                {t.base ? 'Tipo base' : 'Agregado por GH'}{t.en_uso > 0 ? ` · ${t.en_uso} ${t.en_uso === 1 ? 'solicitud' : 'solicitudes'}` : ''}
+              </small>
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="muted" style={{ fontSize: 12, margin: '10px 0 0' }}>
+        Los tipos base no se eliminan: desactívalos si la sede no los usa. Un tipo con solicitudes registradas solo se puede desactivar.
       </p>
-      {msg && <div className={`alerta ${msg.ok ? 'ok' : 'error'}`}>{msg.t}</div>}
+      {msg && !edicion && <div className={`alerta ${msg.ok ? 'ok' : 'error'}`}>{msg.t}</div>}
+
+      {edicion && (
+        <>
+          <div className="tpd-velo" onClick={() => setEdicion(null)} aria-hidden="true" />
+          <aside className="card tpd-panel" role="dialog" aria-label={edicion.id ? `Tipo de permiso ${edicion.nombre}` : 'Nuevo tipo de permiso'}>
+            <button className="icon-btn plain emp-cerrar" onClick={() => setEdicion(null)} title="Cerrar (Esc)"><X size={16} /></button>
+            <FormularioTipo edicion={edicion} setE={setE} conLimite={conLimite} flujos={flujos}
+              onGuardar={guardar} onCancelar={() => setEdicion(null)}
+              onBorrar={edicion.id && !edicion.base ? () => borrar(edicion) : null} />
+            {msg && !msg.ok && <div className="alerta error">{msg.t}</div>}
+          </aside>
+        </>
+      )}
     </div>
   )
 }
 
 /** Formulario para crear o editar un tipo de permiso, con cada dato explicado y un resumen de cómo quedará. */
-function FormularioTipo({ edicion: e, setE, conLimite, flujos, onGuardar, onCancelar }) {
+function FormularioTipo({ edicion: e, setE, conLimite, flujos, onGuardar, onCancelar, onBorrar }) {
   const porDias = e.modalidad === 'dias'
   const flujo = flujos.find((f) => String(f.id) === String(e.flujo_id))
   const limite = textoLimite({ ...e, limite_cantidad: conLimite ? Number(e.limite_cantidad) : null,
@@ -122,8 +141,13 @@ function FormularioTipo({ edicion: e, setE, conLimite, flujos, onGuardar, onCanc
   return (
     <div className="tp-form">
       <div className="tp-form-cab">
-        <h4>{e.id ? <>Editar «{e.nombre}»</> : 'Nuevo tipo de permiso'}</h4>
-        {e.base && <span className="muted" style={{ fontSize: 12 }}>Tipo base: el nombre y la forma de pedirse no cambian.</span>}
+        <span className="tpl-color grande" style={{ background: e.color }} />
+        <div>
+          <h4>{e.id ? e.nombre : 'Nuevo tipo de permiso'}</h4>
+          <span className="muted" style={{ fontSize: 12 }}>
+            {e.base ? 'Tipo base: el nombre y la forma de pedirse no cambian.' : e.id ? 'Agregado por GH' : 'Llena los datos y revisa el resumen al final.'}
+          </span>
+        </div>
       </div>
 
       <div className="tp-seccion">
@@ -195,15 +219,22 @@ function FormularioTipo({ edicion: e, setE, conLimite, flujos, onGuardar, onCanc
       <div className="tp-seccion">
         <h5>4. Aprobación</h5>
         <div className="pol-grid">
-          <label className="campo">Flujo de aprobación
-            <select value={e.flujo_id} onChange={setE('flujo_id')}>
-              <option value="">Como la sede (jefe, o jefe y después GH)</option>
-              {flujos.map((f) => <option key={f.id} value={f.id}>{f.nombre}{f.activo ? '' : ' (inactivo)'}</option>)}
-            </select>
-            <span className="muted" style={{ fontSize: 11 }}>
-              {flujo ? `Pasos: ${flujo.resumen}` : 'Las cadenas se arman en la pestaña Flujos de aprobación.'}
-            </span>
-          </label>
+          {e.flujo_proceso ? (
+            <div className="campo">Flujo de aprobación
+              <input value={e.flujo_nombre || ''} disabled />
+              <span className="muted" style={{ fontSize: 11 }}>Es el flujo de su proceso: se edita en la pestaña Flujos de aprobación.</span>
+            </div>
+          ) : (
+            <label className="campo">Flujo de aprobación
+              <select value={e.flujo_id} onChange={setE('flujo_id')}>
+                <option value="">Como la sede (jefe, o jefe y después GH)</option>
+                {flujos.filter((f) => !f.proceso).map((f) => <option key={f.id} value={f.id}>{f.nombre}{f.activo ? '' : ' (inactivo)'}</option>)}
+              </select>
+              <span className="muted" style={{ fontSize: 11 }}>
+                {flujo ? `Pasos: ${flujo.resumen}` : 'Las cadenas se arman en la pestaña Flujos de aprobación.'}
+              </span>
+            </label>
+          )}
         </div>
       </div>
 
@@ -212,7 +243,13 @@ function FormularioTipo({ edicion: e, setE, conLimite, flujos, onGuardar, onCanc
         {' '}· límite: {limite.toLowerCase()} · aprobación: {flujo ? flujo.nombre : 'como la sede'}{e.activo ? '' : ' · inactivo'}
       </div>
 
-      <div className="fila" style={{ gap: 8, marginTop: 12 }}>
+      <div className="fila tp-acciones">
+        {onBorrar && (
+          <button className="btn btn-sm tp-borrar" onClick={onBorrar} disabled={e.en_uso > 0}
+            title={e.en_uso > 0 ? 'Tiene solicitudes registradas: solo se puede desactivar' : 'Eliminar este tipo de permiso'}>
+            <Trash2 size={14} /> Eliminar
+          </button>
+        )}
         <div className="espacio" />
         <button className="btn btn-sm" onClick={onCancelar}><X size={14} /> Cancelar</button>
         <button className="btn btn-primary btn-sm" onClick={onGuardar} disabled={e.nombre.trim().length < 2}>

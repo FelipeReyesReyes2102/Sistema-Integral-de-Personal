@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Eye } from 'lucide-react'
 import { api } from '../api'
 import Avatar from '../components/Avatar'
-import { ROLES, fmtFecha, num } from '../utils'
+import { ROLES, cantSaldo, fmtFecha, num } from '../utils'
 
 /** Personal a cargo del jefe: vacaciones tomadas, solicitadas y restantes del periodo. */
 export default function MiEquipo() {
@@ -74,18 +74,25 @@ export default function MiEquipo() {
                     </div>
                   </td>
                   <td style={{ minWidth: 190 }}>
-                    <b>{num(m.dias_restantes)} d</b> <span className="muted">de {num(m.dias_total)}{m.periodo_actual ? ` · ${m.periodo_actual}` : ''}</span>
-                    <div className="mini-barra" title={`${num(m.dias_tomados)} tomados / ${num(m.dias_solicitados)} solicitados / ${num(m.dias_restantes)} restantes`}>
+                    {(() => {
+                      // Con la política de horas activa su saldo se muestra en horas
+                      const eh = m.usuario.saldo_en_horas
+                      const c = (d, h) => cantSaldo(eh, h, d, true)
+                      return <>
+                        <b>{c(m.dias_restantes, m.horas_restantes)}</b> <span className="muted">de {c(m.dias_total, m.horas_total)}{m.periodo_actual ? ` · ${m.periodo_actual}` : ''}</span>
+                      </>
+                    })()}
+                    <div className="mini-barra" title={`${cantSaldo(m.usuario.saldo_en_horas, m.horas_tomados, m.dias_tomados, true)} tomados / ${cantSaldo(m.usuario.saldo_en_horas, m.horas_solicitados, m.dias_solicitados, true)} solicitados / ${cantSaldo(m.usuario.saldo_en_horas, m.horas_restantes, m.dias_restantes, true)} restantes`}>
                       <div style={{ width: pct(m.dias_tomados, m.dias_total), background: 'var(--blue)' }} />
                       <div style={{ width: pct(m.dias_solicitados, m.dias_total), background: 'var(--yellow)' }} />
                       <div style={{ width: pct(m.dias_restantes, m.dias_total), background: 'var(--green)' }} />
                     </div>
                     {m.dias_restantes_vigentes > m.dias_restantes && (
-                      <div className="muted" style={{ fontSize: 11 }}>{num(m.dias_restantes_vigentes)} d sumando periodos anteriores</div>
+                      <div className="muted" style={{ fontSize: 11 }}>{cantSaldo(m.usuario.saldo_en_horas, m.horas_restantes_vigentes, m.dias_restantes_vigentes, true)} sumando periodos anteriores</div>
                     )}
                     {m.dias_por_vencer > 0 && (
                       <div style={{ fontSize: 11, color: '#8a6400' }}>
-                        ⚠ {num(m.dias_por_vencer)} d vencen el {fmtFecha(m.fecha_por_vencer, false)}
+                        ⚠ {cantSaldo(m.usuario.saldo_en_horas, m.horas_por_vencer, m.dias_por_vencer, true)} vencen el {fmtFecha(m.fecha_por_vencer, false)}
                       </div>
                     )}
                   </td>

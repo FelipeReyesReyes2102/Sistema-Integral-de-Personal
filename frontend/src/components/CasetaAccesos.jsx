@@ -1,22 +1,26 @@
 import { useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, LogOut, PenLine, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
 import Modal from './Modal'
 import { Escanear, MovimientosHoy } from './CasetaEscaneo'
 import { avisarCambioAccesos } from './EnPlantaCaseta'
+import { minutosDespues } from './CasetaSalidaTarde'
 
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
 const TIPOS = { proveedor: 'Proveedor', visita: 'Visita' }
 
 /** Ventana para reconocer a la persona (foto grande): revisa si su ingreso o salida procede y solo entonces se
- *  registra. Un intento sin permiso no se guarda: si llegó tarde, se envía la solicitud de ingreso por retardo. */
-function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar }) {
+ *  registra. Un intento sin permiso no se guarda: si llegó tarde, caseta pide la aprobación del jefe (solicitud de
+ *  ingreso por retardo) o lo deja entrar escribiendo por qué (se ve en su entrada del día). */
+function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onSalidaTarde }) {
   const [rev, setRev] = useState(null)   // revisión previa (no guarda nada)
   const [res, setRes] = useState(null)   // registro hecho
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
+  const [justificar, setJustificar] = useState(false)   // dejarlo entrar sin permiso, con el motivo de caseta
+  const [motivo, setMotivo] = useState('')
   const verbo = tipo === 'entrada' ? 'Dar ingreso' : 'Registrar salida'
   useEffect(() => {
     api('/caseta/accesos/empleado/revisar', { method: 'POST', body: { tipo, usuario_id: persona.id } })
@@ -27,7 +31,8 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar }) {
   async function registrar() {
     setOcupado(true); setError('')
     try {
-      const r = await api('/caseta/accesos/empleado', { method: 'POST', body: { tipo, usuario_id: persona.id } })
+      const r = await api('/caseta/accesos/empleado', { method: 'POST',
+        body: { tipo, usuario_id: persona.id, ...(justificar ? { justificacion: motivo.trim() } : {}) } })
       setRes(r)
       vibrar(true)
       onCambio()
@@ -40,17 +45,28 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar }) {
   const esperando = denegado && /esperando autorización/.test(rev.mensaje)
   const estado = res ? 'ok' : denegado ? 'no' : ''
   const info = res || rev
+  // Sale después de su horario: caseta puede registrarlo como salida tarde
+  const tarde = tipo === 'salida' && !!onSalidaTarde && !!persona.salida_hoy && minutosDespues(persona.salida_hoy) > 0
   return (
     <Modal titulo={res ? 'Registrado' : (tipo === 'entrada' ? 'Confirmar ingreso' : 'Confirmar salida')} onClose={onCerrar}
       pie={res ? (
         <>
           {!res.repetido && <button className="btn" onClick={deshacer}><Undo2 size={15} /> Deshacer</button>}
+          {tarde && <button className="btn" onClick={() => { onCerrar(); onSalidaTarde(persona) }}><LogOut size={15} /> Registrar salida tarde</button>}
           <button className="btn btn-primary" onClick={onCerrar}>Listo</button>
+        </>
+      ) : denegado && justificar ? (
+        <>
+          <button className="btn" onClick={() => setJustificar(false)}>Regresar</button>
+          <button className="btn btn-primary" onClick={registrar} disabled={ocupado || motivo.trim().length < 5}>
+            <ArrowDownLeft size={16} /> {ocupado ? 'Registrando…' : 'Dar ingreso'}
+          </button>
         </>
       ) : denegado ? (
         <>
           <button className="btn" onClick={onCerrar}>Cerrar</button>
-          {tipo === 'entrada' && !esperando && <button className="btn btn-primary" onClick={() => { onCerrar(); onSolicitar(persona) }}><Send size={15} /> Solicitar ingreso por retardo</button>}
+          {rev.puede_justificar && <button className="btn" onClick={() => setJustificar(true)}><PenLine size={15} /> Dejar entrar con motivo</button>}
+          {tipo === 'entrada' && !esperando && <button className="btn btn-primary" onClick={() => { onCerrar(); onSolicitar(persona) }}><Send size={15} /> Pedir aprobación del jefe</button>}
         </>
       ) : (
         <>
@@ -72,7 +88,13 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar }) {
         {!rev && !error && <div className="muted" style={{ marginTop: 8 }}>Revisando…</div>}
         {info && <p style={{ margin: '10px 0 0' }}>{info.mensaje || info.detalle}</p>}
         {!res && rev?.con_permiso && <p className="muted" style={{ fontSize: 13, margin: '6px 0 0' }}>Compara la foto con la persona antes de {tipo === 'entrada' ? 'darle ingreso' : 'registrar su salida'}.</p>}
-        {denegado && <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>No se registró {tipo === 'entrada' ? 'su ingreso' : 'su salida'}.</p>}
+        {denegado && !justificar && <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>No se registró {tipo === 'entrada' ? 'su ingreso' : 'su salida'}.</p>}
+        {denegado && justificar && (
+          <label className="campo" style={{ width: '100%', marginTop: 12, textAlign: 'left' }}>¿Por qué lo dejas entrar?
+            <textarea rows={3} maxLength={500} autoFocus value={motivo} onChange={(e) => setMotivo(e.target.value)}
+              placeholder="Por ejemplo: lo autorizó su jefe por teléfono" />
+          </label>
+        )}
         {res && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Registrado a las {res.hora}{res.repetido ? ' (ya se había registrado hace un momento)' : ''}</div>}
         {error && <div className="alerta error" style={{ marginTop: 10, textAlign: 'left' }}><XCircle size={16} /> {error}</div>}
       </div>
@@ -81,7 +103,7 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar }) {
 }
 
 /** Empleado: escaneo de su QR o búsqueda por nombre; la confirmación es en una ventana con su foto. */
-function Empleados({ tipo, qr, onCambio, onSolicitar }) {
+function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde }) {
   const [q, setQ] = useState('')
   const [lista, setLista] = useState([])
   const [persona, setPersona] = useState(null)
@@ -125,7 +147,7 @@ function Empleados({ tipo, qr, onCambio, onSolicitar }) {
       )}
       {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
       {persona && <ConfirmarEmpleado key={`${persona.id}-${tipo}`} persona={persona} tipo={tipo} onCerrar={() => setPersona(null)}
-        onCambio={onCambio} onSolicitar={onSolicitar} />}
+        onCambio={onCambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} />}
     </div>
   )
 }
@@ -327,7 +349,7 @@ function Visitas({ modo, lista, onCambio }) {
 }
 
 /** Pestaña Accesos de Caseta: ingresos y salidas de empleados, proveedores y visitas (el conteo va en la barra). */
-export default function CasetaAccesos({ qr, onSolicitar }) {
+export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde }) {
   const [modo, setModo] = useState('entrada')
   const [version, setVersion] = useState(0)
   const [visitas, setVisitas] = useState([])
@@ -344,7 +366,7 @@ export default function CasetaAccesos({ qr, onSolicitar }) {
         <button role="tab" className={modo === 'entrada' ? 'activo' : ''} onClick={() => setModo('entrada')}><ArrowDownLeft size={16} /> Ingreso</button>
         <button role="tab" className={modo === 'salida' ? 'activo' : ''} onClick={() => setModo('salida')}><ArrowUpRight size={16} /> Salida</button>
       </div>
-      <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} />
+      <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} />
       <Visitas modo={modo} lista={visitas} onCambio={cambio} />
       <MovimientosHoy version={version} clase="persona" />
     </>

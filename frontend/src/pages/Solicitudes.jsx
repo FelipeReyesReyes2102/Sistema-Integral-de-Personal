@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Ban, Check, ChevronRight, History, Inbox, Search, X } from 'lucide-react'
+import { Ban, Check, ChevronRight, ClipboardList, History, Inbox, Search, X } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Avatar from '../components/Avatar'
@@ -9,9 +9,11 @@ import FormatoEquipo from '../components/FormatoEquipo'
 import IconoCategoria from '../components/IconoCategoria'
 import Modal from '../components/Modal'
 import {
-  CATEGORIAS, PERMISO_CAPA, TIPOS_INCAPACIDAD, TIPOS_NOMINA, fmtFecha,
+  CATEGORIAS, DESVIACIONES, PERMISO_CAPA, TIPOS_INCAPACIDAD, TIPOS_NOMINA, fmtFecha,
   SALIDAS_EQUIPO, esTI, nombreTipo, hhmm, num, vistasDesde, marcarVistas,
 } from '../utils'
+import { confirmar, avisar } from '../components/Dialogos'
+import { DeudaModal } from './HorasExtra'
 
 /**
  * Por aprobar: dos pestañas, «Pendientes» (lo que espera mi respuesta) e «Historial» (lo ya resuelto).
@@ -27,7 +29,6 @@ const TIPOS = [
   { k: 'home_office', label: 'Home office', cat: 'home_office', color: CATEGORIAS.home_office.color },
   { k: 'permisos', label: 'Permisos', cat: 'permisos', color: PERMISO_CAPA.color },
   { k: 'incapacidad', label: 'Incapacidades', cat: 'incapacidad', color: CATEGORIAS.incapacidad.color },
-  { k: 'salida_equipo', label: 'Salida de equipo', cat: 'salida_equipo', color: CATEGORIAS.salida_equipo.color },
   { k: 'equipo', label: 'Salida de equipo (F-630-03)', cat: 'equipo', color: CATEGORIAS.equipo.color },
 ]
 
@@ -119,7 +120,7 @@ export default function Solicitudes({ modo = 'jefe' }) {
       cargarCancelaciones()
       window.dispatchEvent(new Event('pendientes:refrescar'))
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 
@@ -146,6 +147,11 @@ export default function Solicitudes({ modo = 'jefe' }) {
   const lista = base.filter((it) => !tipo || it.grupo === tipo)
   const tiposVisibles = TIPOS.filter((t) => (t.k !== 'equipo' || verEquipos) && (t.k !== 'salida_equipo' || cuentaTipo(t.k) > 0 || tipo === t.k))
 
+  // Mis solicitudes: horas que debo por permisos de reposición de tiempo (se pagan con tiempo por tiempo)
+  const [deuda, setDeuda] = useState(null)
+  const [verDeuda, setVerDeuda] = useState(false)
+  useEffect(() => { if (propio) api('/horas-extra/deuda').then(setDeuda).catch(() => {}) }, [propio])
+
   const pestanas = [
     ['pendientes', 'Pendientes', Inbox],
     ['historial', 'Historial', History],
@@ -153,6 +159,22 @@ export default function Solicitudes({ modo = 'jefe' }) {
 
   return (
     <div className="card apr">
+      {/* Mis solicitudes: el título va dentro de la tarjeta (la página no lleva encabezado) */}
+      {propio && (
+        <div className="apr-cab">
+          <span className="apr-cab-ico"><ClipboardList size={20} /></span>
+          <div>
+            <h2>Mis solicitudes</h2>
+            <p>Lo que has pedido: lo que espera respuesta y lo ya resuelto.</p>
+          </div>
+          {deuda?.debe > 0 && (
+            <button type="button" className="he-debe-btn" onClick={() => setVerDeuda(true)} title="Horas por reponer con tiempo por tiempo">
+              <IconoCategoria cat="hora_extra" size={15} /> Debes {num(deuda.debe)} h
+            </button>
+          )}
+        </div>
+      )}
+      {verDeuda && <DeudaModal persona={{ id: user.id, nombre: user.nombre }} titulo="Mis horas a deber" onClose={() => setVerDeuda(false)} />}
       <div className="pestanas" role="tablist">
         {pestanas.map(([k, t, Icono]) => (
           <button key={k} role="tab" aria-selected={pestana === k} className={pestana === k ? 'activo' : ''} onClick={() => { setPestana(k); setTipo('') }}>
@@ -283,6 +305,7 @@ export default function Solicitudes({ modo = 'jefe' }) {
                   <span className="apr-dur">{it.duracion && <b>{it.duracion}</b>}{it.duracionSub && <small>{it.duracionSub}</small>}</span>
                   <span className="apr-com" title={it.comentario || ''}>
                     {it.s.planeada && <span className="chip">Planeada por GH</span>}
+                    {it.s.desviacion && <span className="chip chip-excepcion" title={`Excepción: la autorizan su jefe y ${it.s.aprobador_gh_nombre || 'GH'}`}>{DESVIACIONES[it.s.desviacion]?.nombre || 'Excepción'}</span>}
                     {it.s.registrado_por_nombre && <span className="chip">Caseta</span>}
                     {it.comentario || <span className="apr-sin">—</span>}
                   </span>
@@ -308,7 +331,7 @@ export default function Solicitudes({ modo = 'jefe' }) {
           pie={<>
             {detalle.clase === 'equipos' && <button className="btn" onClick={() => setFormatoEq(detalle.s)}>Ver formato</button>}
             {!propio && detalle.s.estado === 'validado' && ['vacaciones', 'permisos'].includes(detalle.clase) && (
-              <button className="btn" onClick={() => window.confirm('¿Cancelar la solicitud aprobada? Se devolverá el saldo.') && ejecutar(`/${detalle.clase}/${detalle.s.id}/cancelar`)}>
+              <button className="btn" onClick={async () => await confirmar('¿Cancelar la solicitud aprobada? Se devolverá el saldo.', { peligro: true }) && ejecutar(`/${detalle.clase}/${detalle.s.id}/cancelar`)}>
                 Cancelar solicitud
               </button>
             )}

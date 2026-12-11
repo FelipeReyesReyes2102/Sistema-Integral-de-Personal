@@ -10,7 +10,8 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from .models import CANCELADO, VALIDADO, Usuario, es_admin
-from .sedes import admin_permite
+from .accesos import puede
+from .sedes import gestiona
 from .services import puede_revisar, resolver_aprobador
 
 
@@ -37,8 +38,8 @@ def puede_autorizar(user: Usuario, s) -> bool:
         return False
     if s.cancelacion_aprobador_id == user.id:
         return True
-    if es_admin(user):
-        return admin_permite(user, s.usuario.sede_id if s.usuario else None)
+    if puede(user, "aprobaciones.sede"):
+        return gestiona(user, s.usuario.sede_id if s.usuario else None, "aprobaciones.sede")
     return puede_revisar(user, s)
 
 

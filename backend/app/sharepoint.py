@@ -298,6 +298,9 @@ def datos_registro(tipo: str, reg) -> dict:
         "revisado_por": reg.revisado_por.nombre if reg.revisado_por else None, "fecha_revision": reg.fecha_revision,
         "enlace": _enlace(tipo, reg),
     }
+    if tipo in ("vacaciones", "permisos") and getattr(reg, "pasos", None):  # cadena: aprueba quien tiene el paso actual
+        from .flujos import correos_actuales
+        comunes["correo_jefe"] = correos_actuales(reg) or comunes["correo_jefe"]
     if tipo == "vacaciones":
         saldo = None
         if reg.periodo is not None:
@@ -308,9 +311,6 @@ def datos_registro(tipo: str, reg) -> dict:
                 "saldo_periodo": round(saldo.dias_disponible, 2) if saldo else None, "fecha_inicio": reg.fecha_inicio, "fecha_fin": reg.fecha_fin,
                 "dias": reg.dias_habiles, "horas": reg.horas, "periodo": reg.periodo.nombre if reg.periodo else None,
                 "comentario": reg.comentario}
-    if tipo == "permisos" and getattr(reg, "pasos", None):  # cadena de aprobación: aprueba quien tiene el paso actual
-        from .flujos import correos_actuales
-        comunes["correo_jefe"] = correos_actuales(reg) or comunes["correo_jefe"]
     if tipo == "permisos" and getattr(reg, "lote", None):
         from . import lotes
         if lotes.es_secundario(reg):
@@ -521,15 +521,20 @@ def _enviar(db: Session, env: EnvioSharePoint) -> int:
         return 0
 
 
-def reencolar(db: Session, permiso: Permiso):
+def reencolar(db: Session, registro):
     """Cadena de aprobación: el paso nuevo va a Teams. Se vacían las columnas de decisión y se actualiza el correo
     de quien aprueba; un flujo que se dispara también al modificarse el elemento vuelve a pedir la aprobación."""
     from . import lotes
-    if lotes.es_secundario(permiso):
+    if lotes.es_secundario(registro):
         return
-    lista = lista_de_permiso(db, permiso, solo_teams=True)
+    if isinstance(registro, SolicitudVacaciones):
+        sede = registro.usuario.sede_id if registro.usuario else None
+        lista = db.scalar(select(ListaSharePoint).where(ListaSharePoint.sede_id == sede, ListaSharePoint.tipo == "vacaciones",
+                                                        ListaSharePoint.activo, ListaSharePoint.aprobacion_teams))
+    else:
+        lista = lista_de_permiso(db, registro, solo_teams=True)
     env = db.scalar(select(EnvioSharePoint).where(EnvioSharePoint.lista_id == lista.id,
-                                                  EnvioSharePoint.registro_id == permiso.id)) if lista else None
+                                                  EnvioSharePoint.registro_id == registro.id)) if lista else None
     if env is None:
         return
     env.estado, env.intentos, env.error, env.limpiar_decision, env.actualizado = "pendiente", 0, None, True, _ahora()
@@ -684,8 +689,7 @@ def revisar_decisiones() -> int:
             final, pide_motivo, otros = True, False, []
             antes = lotes.punto(reg) if clase(lista.tipo) == "permisos" else None
             if nuevo == RECHAZADO:
-                if clase(lista.tipo) == "permisos":
-                    flujos.rechazar(reg, revisor, "teams", comentario)
+                flujos.rechazar(reg, revisor, "teams", comentario)
                 reg.estado, reg.revisado_por_id, reg.fecha_revision = nuevo, revisor.id, datetime.now()
                 pide_motivo = aplicar_rechazo_teams(reg, comentario)
                 if clase(lista.tipo) == "permisos":

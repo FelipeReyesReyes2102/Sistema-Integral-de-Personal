@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from .. import cancelaciones
 from ..database import get_db
-from ..models import VALIDADO, Permiso, SolicitudVacaciones, Usuario, es_admin
+from ..accesos import puede
+from ..models import VALIDADO, Permiso, SolicitudVacaciones, Usuario
 from ..security import get_current_user
 from ..sedes import Alcance, alcance
 
@@ -17,7 +18,7 @@ MODELOS = {"vacaciones": SolicitudVacaciones, "permisos": Permiso}
 def _por_autorizar(db: Session, user: Usuario, alc: Alcance | None, modelo):
     """Las que me tocan (o, si soy administrador, las de mis sedes); nunca las mías."""
     quien = modelo.cancelacion_aprobador_id == user.id
-    if es_admin(user) and alc is not None:
+    if puede(user, "aprobaciones.sede") and alc is not None:
         quien = or_(quien, modelo.usuario_id.in_(select(Usuario.id).where(alc.filtro(Usuario.sede_id))))
     return list(db.scalars(select(modelo).where(
         modelo.estado == VALIDADO, modelo.cancelacion_solicitada.is_not(None), modelo.usuario_id != user.id, quien,

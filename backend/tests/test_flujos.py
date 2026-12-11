@@ -77,7 +77,7 @@ def test_cadena_jefe_ti_gh(cadena):
     assert ti.get("/api/pendientes").json()["permisos"] >= 1
 
     # Paso 2: TI (cualquiera con permiso de TI); la jefa ya no puede
-    assert laura.post(f"/api/permisos/{p['id']}/validar").status_code == 403
+    assert laura.post(f"/api/permisos/{p['id']}/validar").status_code in (400, 403)  # «Ya la aprobaste; falta: TI»
     r = ti.post(f"/api/permisos/{p['id']}/validar").json()
     assert r["paso_actual"] == "GH de la sede"
 

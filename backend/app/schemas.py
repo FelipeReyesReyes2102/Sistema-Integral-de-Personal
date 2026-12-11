@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .departamentos import DEPARTAMENTOS, normalizar as normalizar_departamento
+from .departamentos import catalogo as catalogo_departamentos, normalizar as normalizar_departamento
 
 
 def _departamento_valido(v: str | None) -> str | None:
@@ -12,7 +12,7 @@ def _departamento_valido(v: str | None) -> str | None:
         return None
     d = normalizar_departamento(v)
     if d is None:
-        raise ValueError(f"no es válido; elige uno de: {', '.join(DEPARTAMENTOS)}")
+        raise ValueError(f"no es válido; elige uno de: {', '.join(catalogo_departamentos())}")
     return d
 
 Rol = Literal["superadmin", "gerencia_gh", "admin", "administrador", "oficina", "planta", "medico", "caseta"]
@@ -78,6 +78,22 @@ class TurnoIn(BaseModel):
     horas_jornada: int = Field(12, ge=1, le=24)
     descripcion: str | None = None
     activo: bool = True
+    en_rol: bool = True                         # se asigna a los grupos en Rol de turnos
+    fijo: bool = False                          # mismos días cada semana (Oficina) o variable (producción)
+    dias_fijos: list[int] = []                  # días que trabaja un turno fijo (0 = lunes)
+    horas_semana: float | None = Field(None, gt=0, le=168)  # fijo: horas por semana; variable: mínimo por semana
+    # Reglas de vacaciones de quien tiene este turno
+    bloque_minimo: int = Field(6, ge=1, le=30)           # días seguidos que se toman al menos una vez por periodo
+    descuento: Literal["horas", "dias"] | None = None    # cómo se lleva el saldo; None = como la sede
+    por_horas: bool = False                              # se pueden pedir horas sueltas
+    minimo_horas: int = Field(1, ge=1, le=24)
+
+    @field_validator("dias_fijos", mode="before")
+    @classmethod
+    def _dias_fijos(cls, v):
+        if isinstance(v, str):
+            return [int(x) for x in v.split(",") if x.strip()]
+        return v or []
     dias: list[TurnoDiaIO] = []                 # horario distinto por día (opcional)
     especiales: list[HorarioEspecialIO] = []    # p. ej. Short Friday
 
@@ -87,13 +103,15 @@ class TurnoOut(TurnoIn, ORM):
     sede_id: int | None = None
     sede_nombre: str | None = None
     resumen: str | None = None
+    empleados: int = 0   # activos con este turno (un día de vacaciones les descuenta sus horas)
 
 
 class GrupoIn(BaseModel):
     nombre: str
     descripcion: str | None = None
-    tipo_ciclo: Literal["semanal", "rotativo"] = "rotativo"
+    tipo_ciclo: Literal["semanal", "rotativo", "patron"] = "rotativo"
     dias_semana: str = "0,1,2,3,4"
+    patron: list[int] = Field(default_factory=list, max_length=84)  # rol por patrón: turno de cada día (0 = descanso)
     dias_trabajo: int = Field(4, ge=1, le=30)
     dias_descanso: int = Field(4, ge=0, le=30)
     fecha_inicio_ciclo: date | None = None
@@ -111,19 +129,26 @@ class SubgrupoIn(BaseModel):
 
 
 class SubgrupoOut(ORM):
+    """Área de la sede con sus jefes y cuántos integrantes tiene de cada grupo."""
     id: int
     nombre: str
+    sede_id: int | None = None
+    sede_nombre: str | None = None
     jefes: list[JefeGrupoOut] = []
     total_miembros: int = 0
+    por_grupo: dict[str, int] = {}   # {"Grupo A": 7, "Sin grupo": 2}
+    # Jefes del área dentro de cada grupo: [{grupo_id, grupo, color, empleados, jefes: [{id, nombre}]}]
+    jefes_por_grupo: list[dict] = []
 
 
 class GrupoOut(GrupoIn, ORM):
+    turno_hoy_id: int | None = None  # horario que tiene hoy (el turno de quien entra al grupo)
     id: int
     sede_id: int | None = None
     sede_nombre: str | None = None
     total_miembros: int = 0
+    areas: list[dict] = []           # cuántos integrantes activos hay de cada área: {subgrupo_id, nombre, total}
     jefes: list[JefeGrupoOut] = []   # cualquiera aprueba a los integrantes sin área y los ve en Mi equipo
-    subgrupos: list[SubgrupoOut] = []  # áreas (Calidad, AMP, APT…) con sus propios jefes
 
 
 class AsignarJefes(BaseModel):
@@ -141,6 +166,7 @@ class UsuarioBase(BaseModel):
     nombre: str
     sede_id: int | None = None          # por defecto la sede activa del administrador
     tipo_jornada_id: int | None = None  # por defecto la jornada de su sede según su tipo de usuario
+    tipo_empleado_id: int | None = None  # por defecto Operaciones si es de planta; si no, Administrativo
     email: str | None = None            # correo corporativo (solo oficinas)
     email_personal: str | None = None
     rol: Rol = "oficina"
@@ -154,6 +180,7 @@ class UsuarioBase(BaseModel):
     es_jefe: bool = False
     puede_consultas: bool = False   # además del médico: puede registrar consultas e incapacidades
     puede_ti: bool = False          # TI: revisa las salidas de equipo de cómputo de su sede
+    tipo_usuario_id: int | None = None  # tipo creado por GH; vacío = el del sistema de su rol
     activo: bool = True
     direccion: str | None = Field(None, max_length=255)
     telefono: str | None = Field(None, max_length=30)
@@ -192,17 +219,27 @@ class UsuarioOut(UsuarioBase, ORM):
     sede_nombre: str | None = None
     sedes_admin: list[int] = []
     tipo_jornada_nombre: str | None = None
-    # Saldo de vacaciones (solo en la lista de empleados)
+    tipo_usuario_nombre: str | None = None
+    tipo_empleado: str | None = None      # clave de su tipo de empleado (operaciones, administrativo u otro)
+    tipo_empleado_id: int | None = None
+    tipo_empleado_nombre: str | None = None
+    saldo_en_horas: bool = False          # política de horas activa: ve horas disponibles en lugar de días
+    fecha_baja: date | None = None
+    # Saldo de vacaciones (solo en la lista de empleados); si está inactivo, el que le quedó al darse de baja
     saldo_dias: float | None = None
+    saldo_horas: float | None = None      # el mismo saldo en horas (para quien lo ve en horas)
     saldo_detalle: str | None = None
     dias_por_vencer: float | None = None
+    horas_por_vencer: float | None = None
     fecha_por_vencer: date | None = None
     turno_nombre: str | None = None
     grupo_nombre: str | None = None
+    grupo_color: str | None = None
+    turno_hoy: str | None = None          # de planta: el turno que tiene hoy según el rol de su grupo o de su área («Noche 19:00–07:00»)
     jefe_nombre: str | None = None
     jefes_grupo: list[int] = []          # jefes de su área o grupo de planta (también aprueban sus solicitudes)
     jefes_grupo_nombres: list[str] = []
-    subgrupo_id: int | None = None       # área dentro de su grupo (se asigna desde Grupos)
+    subgrupo_id: int | None = None       # su área (independiente del grupo; se asigna desde Grupos → Áreas)
     subgrupo_nombre: str | None = None
     antiguedad_anios: int = 0
     total_a_cargo: int = 0
@@ -261,6 +298,13 @@ class MiembroEquipoOut(BaseModel):
     dias_solicitados: float = 0   # solicitado + borrador
     dias_restantes: float = 0
     dias_restantes_vigentes: float = 0  # suma de todos los periodos vigentes
+    # Los mismos saldos en horas (con la política de horas activa se muestran así)
+    horas_total: float = 0
+    horas_tomados: float = 0
+    horas_solicitados: float = 0
+    horas_restantes: float = 0
+    horas_restantes_vigentes: float = 0
+    horas_por_vencer: float = 0
     dias_perdidos: float = 0            # días que perdió por periodos vencidos
     dias_por_vencer: float = 0          # saldo de un periodo anterior que vence pronto
     fecha_por_vencer: date | None = None
@@ -358,6 +402,8 @@ class PeriodoOut(ORM):
     minimo_dias: int = 6
     bloque_cumplido: bool = False
     vigente: bool = True
+    futuro: bool = False  # aún no empieza: solo guarda los días que se adelantaron
+    saldo_en_horas: bool = False  # le aplica una política de horas activa: su saldo se muestra en horas
 
 
 class AjustePeriodo(BaseModel):
@@ -378,6 +424,8 @@ class VacacionesIn(BaseModel):
     usuario_id: int | None = None  # solo admin: crear a nombre de otro empleado
     horas: float | None = Field(None, gt=0, le=24)  # vacaciones por horas (un solo día)
     cuenta_como_bloque: bool = False  # solo GH: cuenta como el periodo de días seguidos del empleado
+    desviacion: Literal["adelanto", "periodo_corto"] | None = None  # excepción: la aprueban su jefe y GH
+    aprobador_gh_id: int | None = None  # con excepción: quién de GH la autoriza
 
 
 class CalculoIn(BaseModel):
@@ -388,6 +436,7 @@ class CalculoIn(BaseModel):
     excluir_id: int | None = None
     horas: float | None = Field(None, gt=0, le=24)
     cuenta_como_bloque: bool = False
+    desviacion: Literal["adelanto", "periodo_corto"] | None = None
 
 
 class DiasLaboralesIn(BaseModel):
@@ -435,6 +484,21 @@ class CalculoOut(BaseModel):
     minimo_horas: int = 1
     horas_sueltas: float = 0  # horas del saldo que no completan un día: siempre se pueden usar por horas
     solo_sueltas: bool = False  # la jornada no permite horas: solo se pueden usar las horas sueltas
+    # Con errores: excepciones con las que sí se puede pedir (la autorizan su jefe y GH)
+    desviaciones: list[str] = []
+    flujo_excepcion: str = ""      # quién autoriza una excepción (p. ej. «Jefe directo → GH que elige el empleado»)
+    pide_gh_excepcion: bool = True  # el flujo de excepciones tiene el paso «GH que elige el empleado»
+
+
+class PasoOut(ORM):
+    orden: int
+    etiqueta: str
+    estado: str
+    aprobador_nombre: str | None = None
+    decidido_por_nombre: str | None = None
+    fecha: datetime | None = None
+    comentario: str | None = None
+    canal: str | None = None
 
 
 class VacacionesOut(ORM):
@@ -459,6 +523,9 @@ class VacacionesOut(ORM):
     por_horas: bool = False
     planeada: bool = False
     cuenta_como_bloque: bool = False
+    desviacion: str | None = None
+    aprobador_gh_id: int | None = None
+    aprobador_gh_nombre: str | None = None
     aprobado_jefe_nombre: str | None = None
     fecha_aprobado_jefe: datetime | None = None
     falta_gh: bool = False
@@ -466,6 +533,8 @@ class VacacionesOut(ORM):
     cancelacion_aprobador_id: int | None = None
     cancelacion_aprobador_nombre: str | None = None
     cancelacion_motivo: str | None = None
+    pasos: list[PasoOut] = []           # cadena de aprobación (vacía = regla anterior)
+    paso_actual: str | None = None
 
 
 class CancelarIn(BaseModel):
@@ -493,11 +562,12 @@ class TipoPermisoOut(TipoPermisoIn, ORM):
     base: bool
     en_uso: int = 0
     flujo_nombre: str | None = None
+    flujo_proceso: bool = False  # home office: lo aprueba el flujo de su proceso
 
 
 # ---------- Cadenas de aprobación ----------
 class FlujoPasoIn(BaseModel):
-    aprobador: Literal["jefe", "jefe_del_jefe", "gh", "ti", "usuario"]
+    aprobador: Literal["jefe", "jefe_del_jefe", "gh", "gh_elegido", "ti", "usuario"]
     usuario_id: int | None = None
     teams: bool = True
     si_falta: Literal["omitir", "bloquear"] = "omitir"
@@ -507,6 +577,7 @@ class FlujoIn(BaseModel):
     nombre: str = Field(min_length=2, max_length=80)
     activo: bool = True
     pasos: list[FlujoPasoIn] = Field(min_length=1, max_length=8)
+    tipos_ids: list[int] | None = None  # tipos de permiso ligados (vacío = ninguno; None = sin cambios)
 
 
 class FlujoPasoOut(FlujoPasoIn):
@@ -519,7 +590,11 @@ class FlujoOut(BaseModel):
     activo: bool
     pasos: list[FlujoPasoOut]
     tipos: list[str] = []       # tipos de permiso que lo usan
+    tipos_ids: list[int] = []
     resumen: str = ""
+    proceso: str | None = None          # flujo de un proceso: se edita pero no se desactiva ni se borra
+    proceso_nombre: str | None = None
+    proceso_descripcion: str | None = None
 
 
 class RechazoIn(BaseModel):
@@ -549,17 +624,6 @@ class PermisoIn(BaseModel):
     @classmethod
     def _depto(cls, v: str | None) -> str | None:
         return _departamento_valido(v)
-
-
-class PasoOut(ORM):
-    orden: int
-    etiqueta: str
-    estado: str
-    aprobador_nombre: str | None = None
-    decidido_por_nombre: str | None = None
-    fecha: datetime | None = None
-    comentario: str | None = None
-    canal: str | None = None
 
 
 class PermisoOut(ORM):
@@ -738,6 +802,11 @@ class SedeOut(SedeIn, ORM):
 TipoPermisoSolicitable = Literal["llegada_tarde", "salida_temprana", "salida_intermedia", "home_office"]
 
 
+class LimiteJornada(BaseModel):
+    desde: date
+    horas: int = Field(ge=1, le=84)
+
+
 class PoliticaIn(BaseModel):
     meses_vigencia: int = Field(18, ge=1, le=60)
     equivalencia_horas: bool = True
@@ -755,6 +824,17 @@ class PoliticaIn(BaseModel):
     tol_salida_antes: int | None = Field(None, ge=0, le=240)
     tol_llegada_despues: int | None = Field(None, ge=0, le=240)
     tol_regreso_despues: int | None = Field(None, ge=0, le=240)
+    jornada_maxima: list[LimiteJornada] | None = None  # sin enviar, no cambia
+
+
+class PoliticaHorasIn(BaseModel):
+    """Política de conversión por horas de un tipo de empleado."""
+    nombre: str = Field(min_length=2, max_length=120)
+    activa: bool
+    horas_por_dia: int = Field(8, ge=1, le=24)   # cada día de la tabla equivale a N horas
+    por_horas: bool = False                      # también se pueden tomar horas sueltas
+    minimo_horas: int = Field(1, ge=1, le=24)
+    descripcion: str | None = Field(None, max_length=500)
 
 
 class JornadaIn(BaseModel):
@@ -772,6 +852,10 @@ class JornadaOut(JornadaIn, ORM):
     id: int
     sede_id: int
     empleados: int = 0
+    # Las horas de un día salen del turno de cada quien: [{nombre, horas, empleados}]; `sin_turno` usan horas_dia
+    turnos: list[dict] = []
+    sin_turno: int = 0
+    horas_turno: int | None = None   # las horas que descuenta un día a la mayoría de sus empleados
 
 
 # ---------- Salida de equipos de cómputo (F-630-03) ----------

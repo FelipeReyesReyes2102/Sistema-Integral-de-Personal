@@ -5,6 +5,7 @@ import ConsultaModal from '../components/ConsultaModal'
 import BitacoraConsultas from '../components/BitacoraConsultas'
 import DetalleConsulta from '../components/DetalleConsulta'
 import { ESTADOS_INCAPACIDAD, RESULTADOS_CONSULTA, ROLES, fmtFecha, hhmm, toISO } from '../utils'
+import { confirmar, avisar } from '../components/Dialogos'
 
 /** Bitácora del servicio médico de planta. */
 export default function Consultas() {
@@ -25,12 +26,12 @@ export default function Consultas() {
   const f = (k) => (e) => setFiltros({ ...filtros, [k]: e.target.value })
 
   async function eliminar(c) {
-    if (!window.confirm(`¿Eliminar la consulta de ${c.paciente_nombre} del ${fmtFecha(c.fecha)}?`)) return
+    if (!await confirmar(`¿Eliminar la consulta de ${c.paciente_nombre} del ${fmtFecha(c.fecha)}?`, { peligro: true })) return
     try {
       await api(`/consultas/${c.id}`, { method: 'DELETE' })
       cargar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 

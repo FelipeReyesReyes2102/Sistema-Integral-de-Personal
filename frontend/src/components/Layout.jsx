@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, Suspense } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
-  BookOpen, CalendarDays, Clock, DoorOpen, Home, MonitorCheck, Stethoscope, KeyRound, ListChecks, LogOut, Menu, PanelLeftClose, PanelLeftOpen,
-  ClipboardList, History, PartyPopper, Settings, ShieldCheck, Users, UsersRound, X,
+  BookOpen, CalendarDays, DoorOpen, Home, MonitorCheck, Stethoscope, KeyRound, ListChecks, LogOut, Menu, PanelLeftClose, PanelLeftOpen,
+  CalendarRange, ClipboardList, History, Settings, ShieldCheck, Timer, Users, X,
 } from 'lucide-react'
 import { api, elegirSede, sedeActiva } from '../api'
 import { useAuth } from '../auth'
-import { vistasDesde, marcarVistas, ROLES, esAdmin as esAdminFn, esConfig, esMedico, esTI, sinVacaciones } from '../utils'
+import { vistasDesde, marcarVistas, ROLES, esTI, puede, puedeConfig, puedeRolTrabajo, sinVacaciones } from '../utils'
 import Avatar from './Avatar'
 import CambiarPassword from './CambiarPassword'
 import PerfilUsuario from './PerfilUsuario'
@@ -22,6 +22,7 @@ const PAGINAS = {
   '/ti': ['Salidas de equipo (TI)', 'Revisa las salidas de equipo ya autorizadas por el jefe: séllalas o recházalas.'],
   '/aprobaciones': ['Aprobaciones', 'Solicitudes de tu personal que esperan tu respuesta.'],
   '/aprobaciones#gh': ['Aprobaciones', 'Todas las solicitudes de tus sedes, con su estado.'],
+  '/horas-extra': ['Horas extra', 'Pide horas de más para tu personal, como hora extra o tiempo por tiempo, y confirma las reales.'],
   '/mi-equipo': ['Mi equipo', 'Las personas que te reportan, sus días disponibles y su calendario.'],
   '/equipo': ['Calendario general', 'Quién está de vacaciones, con permiso o incapacidad cada día.'],
   '/equipo#jefe': ['Calendario del equipo', 'Quién de tu equipo está de vacaciones, con permiso o incapacidad cada día.'],
@@ -29,13 +30,13 @@ const PAGINAS = {
   '/turnos': ['Turnos y rotación', 'Horarios de trabajo y rotación de los grupos de planta.'],
   '/grupos': ['Grupos de planta', 'Grupos de personal de planta y sus integrantes.'],
   '/festivos': ['Días festivos', 'Días que no se trabajan y no se descuentan de las vacaciones.'],
-  '/configuracion': ['Configuración', 'Reglas de vacaciones y permisos, correo, Microsoft y SharePoint por sede.'],
+  '/configuracion': ['Configuración', 'Grupos, turnos, festivos, reglas de vacaciones y permisos, flujos y correo de cada sede.'],
   '/consultas': ['Consultas médicas', 'Registra consultas e incapacidades y revisa la bitácora.'],
   '/bitacora': ['Bitácora', 'Quién cambió qué y cuándo.'],
   '/super-admin': ['Super administrador'],
 }
 
-export const esJefe = (u) => u?.es_jefe || esAdminFn(u)
+export const esJefe = (u) => u?.es_jefe || puede(u, 'aprobaciones.sede')
 
 // Preferencia del menú lateral encogido (solo en este navegador)
 const leerColapsado = () => {
@@ -57,10 +58,12 @@ export default function Layout() {
   const [pwd, setPwd] = useState(false)
   const [perfil, setPerfil] = useState(false)
   const [colapsado, setColapsado] = useState(leerColapsado)
-  const esAdmin = esAdminFn(user)
+  const esAdmin = puede(user, 'aprobaciones.sede')   // ve y aprueba las solicitudes de toda la sede
   // Sin selector de sede: siempre se consultan todas las sedes de la persona (se olvida una sede elegida antes)
   useEffect(() => { if (sedeActiva()) elegirSede('') }, [])
   const jefe = esJefe(user)
+  const horasExtra = !!user?.es_jefe || puede(user, 'horas_extra.pedir', 'horas_extra.aprobar', 'horas_extra.reporte', 'horas_extra.deuda')
+  const rolTrabajo = puedeRolTrabajo(user)  // rol de turnos, grupos y áreas
 
   const conPendientes = jefe || esTI(user) || !sinVacaciones(user)
   useEffect(() => {
@@ -86,8 +89,9 @@ export default function Layout() {
   }, [colapsado])
 
   const [titulo, descripcion] = PAGINAS[pathname === '/equipo' && !esAdmin ? '/equipo#jefe' : pathname === '/aprobaciones' && esAdmin ? '/aprobaciones#gh' : pathname] || [pathname.includes('/vacaciones') ? 'Vacaciones del colaborador' : '']
-  // El inicio y el calendario de un colaborador ocupan toda la pantalla: no llevan encabezado
-  const conEncabezado = pathname !== '/' && !pathname.includes('/vacaciones')
+  // El inicio, el Calendario general, Mis solicitudes, Empleados y el calendario de un colaborador no llevan encabezado
+  // (su título va en su tarjeta principal)
+  const conEncabezado = !['/', '/equipo', '/mis-solicitudes', '/empleados'].includes(pathname) && !pathname.includes('/vacaciones')
   const badge = (n) => n > 0 && <span className="badge">{n}</span>
   // Los enlaces entran escalonados la primera vez que se pinta el menú
   let orden = 0
@@ -103,15 +107,25 @@ export default function Layout() {
       {!sinVacaciones(user) && (
         <>
           <div className="seccion">Mi espacio</div>
-          {link('/', Home, 'Mi calendario')}
-          {link('/mis-solicitudes', ClipboardList, 'Mis solicitudes', badge(pendientes.mis_cambios))}
+          {puede(user, 'calendario.propio') && link('/', Home, 'Mi calendario')}
+          {puede(user, 'solicitudes.ver') && link('/mis-solicitudes', ClipboardList, 'Mis solicitudes', badge(pendientes.mis_cambios))}
         </>
       )}
       {jefe && (
         <>
           <div className="seccion">Mi personal</div>
           {link('/aprobaciones', ListChecks, 'Aprobaciones', badge(esAdmin ? pendientes.todas : pendientes.total))}
-          {link('/equipo', CalendarDays, esAdmin ? 'Calendario general' : 'Calendario del equipo')}
+          {link('/equipo', CalendarDays, puede(user, 'calendario.general') ? 'Calendario general' : 'Calendario del equipo')}
+          {rolTrabajo && link('/rol-trabajo', CalendarRange, 'Rol de trabajo')}
+          {horasExtra && link('/horas-extra', Timer, 'Horas extra', badge(pendientes.horas_extra))}
+        </>
+      )}
+      {!jefe && (horasExtra || rolTrabajo || puede(user, 'calendario.general')) && (
+        <>
+          <div className="seccion">Mi personal</div>
+          {puede(user, 'calendario.general') && link('/equipo', CalendarDays, 'Calendario general')}
+          {rolTrabajo && link('/rol-trabajo', CalendarRange, 'Rol de trabajo')}
+          {horasExtra && link('/horas-extra', Timer, 'Horas extra', badge(pendientes.horas_extra))}
         </>
       )}
       {esTI(user) && (
@@ -126,27 +140,24 @@ export default function Layout() {
           {link('/caseta', DoorOpen, 'Permisos y retardos')}
         </>
       )}
-      {esMedico(user) && (
+      {puede(user, 'consultas.registrar') && (
         <>
           <div className="seccion">Servicio médico</div>
           {link('/consultas', Stethoscope, 'Consultas médicas')}
         </>
       )}
-      {esAdmin && (
+      {(puede(user, 'empleados.ver') || (puede(user, 'caseta.usar') && user.rol !== 'caseta')) && (
         <>
           <div className="seccion">Gestión Humana</div>
-          {link('/empleados', Users, 'Empleados')}
-          {link('/caseta', DoorOpen, 'Caseta')}
+          {puede(user, 'empleados.ver') && link('/empleados', Users, 'Empleados')}
+          {puede(user, 'caseta.usar') && user.rol !== 'caseta' && link('/caseta', DoorOpen, 'Caseta')}
         </>
       )}
-      {esConfig(user) && (
+      {(puedeConfig(user) || puede(user, 'bitacora.ver') || user.rol === 'superadmin') && (
         <>
           <div className="seccion">Ajustes</div>
-          {link('/grupos', UsersRound, 'Grupos')}
-          {link('/turnos', Clock, 'Turnos')}
-          {link('/festivos', PartyPopper, 'Festivos')}
-          {link('/configuracion', Settings, 'Configuración')}
-          {esAdmin && link('/bitacora', History, 'Bitácora')}
+          {puedeConfig(user) && link('/configuracion', Settings, 'Configuración')}
+          {puede(user, 'bitacora.ver') && link('/bitacora', History, 'Bitácora')}
           {user.rol === 'superadmin' && link('/super-admin', ShieldCheck, 'Super administrador')}
         </>
       )}
@@ -181,11 +192,11 @@ export default function Layout() {
         </nav>
         <div className="usuario">
           <button type="button" className="usuario-boton" onClick={() => setPerfil(true)}
-            title={`${user.nombre} · ${ROLES[user.rol]} — ver mi información`}>
+            title={`${user.nombre} · ${user.tipo_usuario_nombre || ROLES[user.rol]} — ver mi información`}>
             <span className="usuario-foto"><Avatar usuario={user} tam={40} /><i title="En línea" /></span>
             <span className="usuario-txt nav-texto">
               <b className="nombre">{user.nombre}</b>
-              <small className="usuario-rol">{ROLES[user.rol]}{user.es_jefe && !esAdmin ? ' · Jefe' : ''}</small>
+              <small className="usuario-rol">{user.tipo_usuario_nombre || ROLES[user.rol]}{user.es_jefe && !esAdmin ? ' · Jefe' : ''}</small>
             </span>
           </button>
           <div className="usuario-acciones">
@@ -215,20 +226,20 @@ export default function Layout() {
               {descripcion && <p>{descripcion}</p>}
             </div>
           )}
-          <Outlet />
+          <Suspense fallback={<div className="pagina-cargando">Cargando…</div>}><Outlet /></Suspense>
         </main>
       </div>
 
       <nav className="bottom-nav">
-        {!sinVacaciones(user) && <NavLink to="/" end><Home size={22} />Inicio</NavLink>}
-        {!sinVacaciones(user) && <NavLink to="/mis-solicitudes"><ClipboardList size={22} />Solicitudes{badge(pendientes.mis_cambios)}</NavLink>}
+        {puede(user, 'calendario.propio') && <NavLink to="/" end><Home size={22} />Inicio</NavLink>}
+        {puede(user, 'solicitudes.ver') && <NavLink to="/mis-solicitudes"><ClipboardList size={22} />Solicitudes{badge(pendientes.mis_cambios)}</NavLink>}
         {jefe && (
           <NavLink to="/aprobaciones">
             <ListChecks size={22} />Aprobaciones
             {badge(esAdmin ? pendientes.todas : pendientes.total)}
           </NavLink>
         )}
-        {esMedico(user) && <NavLink to="/consultas"><Stethoscope size={22} />Consultas</NavLink>}
+        {puede(user, 'consultas.registrar') && <NavLink to="/consultas"><Stethoscope size={22} />Consultas</NavLink>}
         {user.rol === 'caseta' && <NavLink to="/caseta"><DoorOpen size={22} />Caseta</NavLink>}
         {esTI(user) && !esAdmin && <NavLink to="/ti"><MonitorCheck size={22} />TI{badge(pendientes.ti_equipos)}</NavLink>}
         <button className={menu ? 'active' : ''} onClick={() => setMenu(!menu)}>

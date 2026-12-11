@@ -26,7 +26,7 @@ export default function PerfilUsuario({ onClose }) {
   const { user } = useAuth()
   const [editar, setEditar] = useState(false)
 
-  const rol = `${ROLES[user.rol] || user.rol}${user.es_jefe && !['admin', 'gerencia_gh', 'superadmin'].includes(user.rol) ? ' · Jefe' : ''}`
+  const rol = `${user.tipo_usuario_nombre || ROLES[user.rol] || user.rol}${user.es_jefe && !['admin', 'gerencia_gh', 'superadmin'].includes(user.rol) ? ' · Jefe' : ''}`
 
   if (editar) {
     return (

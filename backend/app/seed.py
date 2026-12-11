@@ -47,11 +47,12 @@ def main(solo_catalogos: bool = False):
         if not db.scalar(select(Turno.id).limit(1)):
             db.add_all([
                 Turno(nombre="Oficina", hora_entrada=time(8), hora_salida=time(17), horas_jornada=8,
-                      descripcion="Lunes a viernes 8:00 - 17:00"),
+                      descripcion="Lunes a viernes 8:00 - 17:00", fijo=True, dias_fijos="0,1,2,3,4", horas_semana=40,
+                      en_rol=False, bloque_minimo=6),
                 Turno(nombre="Día", hora_entrada=time(7), hora_salida=time(19), horas_jornada=12,
-                      descripcion="Turno diurno de 12 h"),
+                      descripcion="Turno diurno de 12 h", horas_semana=36, bloque_minimo=4),
                 Turno(nombre="Noche", hora_entrada=time(19), hora_salida=time(7), horas_jornada=12,
-                      descripcion="Turno nocturno de 12 h"),
+                      descripcion="Turno nocturno de 12 h", horas_semana=36, bloque_minimo=4),
             ])
 
         if not db.scalar(select(Grupo.id).limit(1)):

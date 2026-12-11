@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import (
     Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, Time, UniqueConstraint, false,
@@ -67,6 +67,11 @@ CANCELADO = "cancelado"
 ESTADOS = (BORRADOR, SOLICITADO, VALIDADO, RECHAZADO, CANCELADO)
 ESTADOS_ACTIVOS = (BORRADOR, SOLICITADO, VALIDADO)  # consumen saldo
 
+# Excepciones a las reglas de vacaciones: el empleado las pide y se autorizan hasta que aprueban su jefe y GH
+DESVIACION_ADELANTO = "adelanto"          # sin saldo suficiente: los días que faltan salen de su siguiente periodo
+DESVIACION_PERIODO_CORTO = "periodo_corto"  # su periodo largo con menos días seguidos que el mínimo
+DESVIACIONES = (DESVIACION_ADELANTO, DESVIACION_PERIODO_CORTO)
+
 # Tipos de permiso
 PERMISO_LLEGADA_TARDE = "llegada_tarde"
 PERMISO_SALIDA_TEMPRANA = "salida_temprana"
@@ -97,6 +102,30 @@ CICLO_ROTATIVO = "rotativo"   # N días trabajo x M días descanso desde fecha_i
 ZONA_HORARIA_DEFECTO = "America/Mexico_City"
 
 
+class TipoUsuario(Base):
+    """Tipo de usuario con sus permisos por módulo (Configuración → Tipos de usuario). Los del sistema tienen como
+    clave el rol (oficina, planta…); los que crea GH se basan en uno de ellos (`base`), que define su comportamiento."""
+    __tablename__ = "tipos_usuario"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clave: Mapped[str] = mapped_column(String(40), unique=True)
+    nombre: Mapped[str] = mapped_column(String(80), unique=True)
+    base: Mapped[str] = mapped_column(String(20))          # rol del sistema en el que se basa
+    sistema: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    permisos: Mapped[str] = mapped_column(Text, default="")  # funciones permitidas, separadas por coma
+    descripcion: Mapped[str | None] = mapped_column(String(255))
+
+
+class Departamento(Base):
+    """Catálogo de departamentos (común a todas las sedes). Los desactivados ya no se ofrecen en los formularios,
+    pero los empleados y permisos que ya lo tienen lo conservan."""
+    __tablename__ = "departamentos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(120), unique=True)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+
+
 class Sede(Base):
     """Sede (ubicación de trabajo). Cada sede tiene su personal, catálogos, festivos, caseta y zona horaria."""
     __tablename__ = "sedes"
@@ -112,6 +141,11 @@ class Sede(Base):
     dias_semana_base: Mapped[str | None] = mapped_column(String(20))
     semanas_programadas: Mapped[list["SemanaSede"]] = relationship(cascade="all, delete-orphan", lazy="selectin",
                                                                    order_by="SemanaSede.lunes")
+    # Políticas de conversión por horas de la sede (una por tipo de empleado)
+    politicas_horas: Mapped[list["PoliticaHoras"]] = relationship(cascade="all, delete-orphan", lazy="selectin",
+                                                                  order_by="PoliticaHoras.id")
+    tipos_empleado: Mapped[list["TipoEmpleado"]] = relationship(cascade="all, delete-orphan", lazy="selectin",
+                                                                order_by="TipoEmpleado.id")
     # Avisos a caseta de esta sede (el servidor de correo es común a todas)
     caseta_activo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     caseta_destinatarios: Mapped[str] = mapped_column(Text, default="")
@@ -152,6 +186,8 @@ class Sede(Base):
     tol_salida_antes: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
     tol_llegada_despues: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
     tol_regreso_despues: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
+    # Jornada máxima semanal y desde cuándo rige cada una ("2000-01-01:48;2027-01-01:46"); vacío = la de la ley
+    jornada_maxima: Mapped[str | None] = mapped_column(String(300))
 
 
 class TipoJornada(Base):
@@ -175,6 +211,52 @@ class TipoJornada(Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+TIPOS_EMPLEADO = {"operaciones": "Operaciones", "administrativo": "Administrativo"}
+
+
+class TipoEmpleado(Base):
+    """Tipo de empleado de una sede (catálogo). Administrativo y Operaciones vienen de base; GH puede crear más.
+    Cada uno tiene su política de conversión por horas (politicas_horas.tipo_empleado = clave)."""
+    __tablename__ = "tipos_empleado"
+    __table_args__ = (UniqueConstraint("sede_id", "clave", name="uq_tipos_empleado_sede_clave"),
+                      UniqueConstraint("sede_id", "nombre", name="uq_tipos_empleado_sede_nombre"))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sede_id: Mapped[int] = mapped_column(ForeignKey("sedes.id", ondelete="CASCADE"), index=True)
+    clave: Mapped[str] = mapped_column(String(40))
+    nombre: Mapped[str] = mapped_column(String(80))
+    descripcion: Mapped[str | None] = mapped_column(String(255))
+    # Operativo: personal de planta (va en grupos y su turno y días se asignan en Rol de turnos)
+    operativo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    activo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+
+    @property
+    def base(self) -> bool:
+        return self.clave in TIPOS_EMPLEADO
+
+
+class PoliticaHoras(Base):
+    """Política de conversión por horas de una sede para un tipo de empleado.
+
+    Activa: los días de la tabla se convierten a horas (días × `horas_por_dia`) y cada día de descanso descuenta
+    las horas de la jornada del empleado; el empleado ve su saldo en horas. Inactiva: cada día de la tabla es un
+    día de su jornada (como lo marca el Art. 76 LFT) y ve su saldo en días."""
+    __tablename__ = "politicas_horas"
+    __table_args__ = (UniqueConstraint("sede_id", "tipo_empleado", name="uq_politicas_horas_sede_tipo"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sede_id: Mapped[int] = mapped_column(ForeignKey("sedes.id", ondelete="CASCADE"), index=True)
+    tipo_empleado: Mapped[str] = mapped_column(String(20))  # operaciones | administrativo
+    nombre: Mapped[str] = mapped_column(String(120))
+    activa: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    horas_por_dia: Mapped[int] = mapped_column(Integer, default=8, server_default="8")  # 1 día de la tabla = N h
+    # Cómo se toman: por jornada completa o también por horas sueltas (con un mínimo por solicitud)
+    por_horas: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    minimo_horas: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    descripcion: Mapped[str | None] = mapped_column(Text)
+    actualizado: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 class AdminSede(Base):
     """Sedes adicionales que puede administrar un administrador (además de la suya)."""
     __tablename__ = "admin_sedes"
@@ -195,6 +277,18 @@ class Turno(Base):
     horas_jornada: Mapped[int] = mapped_column(Integer, default=12)
     descripcion: Mapped[str | None] = mapped_column(String(255))
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Se puede asignar a los grupos en Rol de turnos (Oficina no)
+    en_rol: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Fijo: trabaja los mismos días cada semana (p. ej. Oficina) y tiene horas por semana.
+    # Variable (producción): días y horario según el rol; horas_semana es el mínimo por semana.
+    fijo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    dias_fijos: Mapped[str | None] = mapped_column(String(20))     # "0,1,2,3,4" (0 = lunes)
+    horas_semana: Mapped[float | None] = mapped_column(Float)
+    # Reglas de vacaciones (antes en el tipo de jornada): bloque obligatorio, cómo se lleva el saldo y horas sueltas
+    bloque_minimo: Mapped[int] = mapped_column(Integer, default=6, server_default="6")
+    descuento: Mapped[str | None] = mapped_column(String(10))   # horas | dias | None = lo que diga la sede
+    por_horas: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    minimo_horas: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     sede: Mapped[Sede | None] = relationship()
     # Horario distinto por día de la semana (si no hay, aplica el horario general)
@@ -278,6 +372,9 @@ class Grupo(Base):
     fecha_inicio_ciclo: Mapped[date | None] = mapped_column(Date)
     # Sin uso (lo reemplazó «Programar semanas del año», tabla grupos_semanas); se conserva la columna en la base
     patron_semanas: Mapped[str | None] = mapped_column(String(200))
+    # Rol por patrón (tipo_ciclo "patron"): turno de cada día del ciclo a partir de fecha_inicio_ciclo (un lunes),
+    # separado por comas; 0 = descanso. P. ej. 42 días (6 semanas) con Día / Noche / Descanso, como el rol de Tuberías
+    patron_turnos: Mapped[str | None] = mapped_column(Text)
     color: Mapped[str] = mapped_column(String(9), default="#1976d2")
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     # Rotación de turnos: si participa y con qué turno empieza el primer periodo
@@ -291,12 +388,69 @@ class Grupo(Base):
 
     # Jefes del grupo: cualquiera de ellos ve a los integrantes en Mi equipo y aprueba sus solicitudes
     jefes: Mapped[list["Usuario"]] = relationship(secondary="grupos_jefes", order_by="Usuario.nombre", viewonly=True)
-    subgrupos: Mapped[list["Subgrupo"]] = relationship(back_populates="grupo", order_by="Subgrupo.nombre",
-                                                       cascade="all, delete-orphan")
+    # Rol de turnos: días que se cambiaron a mano sobre el patrón (necesidades de producción)
+    rol_cambios: Mapped[list["RolCambio"]] = relationship(cascade="all, delete-orphan", viewonly=False)
+    # Rol de turnos por semana: qué turno y qué días trabaja el grupo cada semana
+    rol_semanas: Mapped[list["RolSemana"]] = relationship(cascade="all, delete-orphan", order_by="RolSemana.lunes")
+    # Rol de turnos de un área dentro del grupo (p. ej. Accesorios del Grupo A solo de día): manda sobre el del grupo
+    rol_areas: Mapped[list["RolSemanaArea"]] = relationship(cascade="all, delete-orphan", order_by="RolSemanaArea.lunes")
 
     @property
     def sede_nombre(self) -> str | None:
         return self.sede.nombre if self.sede else None
+
+    def cambios_rol(self) -> dict:
+        """{fecha: turno_id} de los días cambiados a mano (0 = descanso)."""
+        return {c.fecha: c.turno_id or 0 for c in self.rol_cambios}
+
+    def semana_rol(self, fecha: date) -> "RolSemana | None":
+        """La asignación de la semana (lunes a domingo) que incluye la fecha."""
+        lunes = fecha - timedelta(days=fecha.weekday())
+        return next((s for s in self.rol_semanas if s.lunes == lunes), None)
+
+    def semana_area(self, subgrupo_id: int | None, fecha: date) -> "RolSemanaArea | None":
+        """La asignación de la semana de un área del grupo (sus integrantes trabajan eso en lugar de lo del grupo)."""
+        if not subgrupo_id:
+            return None
+        lunes = fecha - timedelta(days=fecha.weekday())
+        return next((s for s in self.rol_areas if s.lunes == lunes and s.subgrupo_id == subgrupo_id), None)
+
+
+class RolCambio(Base):
+    """Un día del rol por patrón que se cambió a mano: ese día el grupo trabaja otro turno o descansa."""
+    __tablename__ = "rol_cambios"
+    __table_args__ = (UniqueConstraint("grupo_id", "fecha", name="uq_rol_cambio_grupo_fecha"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grupo_id: Mapped[int] = mapped_column(ForeignKey("grupos.id", ondelete="CASCADE"), index=True)
+    fecha: Mapped[date] = mapped_column(Date)
+    turno_id: Mapped[int | None] = mapped_column(ForeignKey("turnos.id", ondelete="SET NULL"))  # vacío = descansa
+
+
+class RolSemana(Base):
+    """Rol de turnos: en la semana que empieza en `lunes`, el grupo trabaja `turno_id` los días `dias`."""
+    __tablename__ = "rol_semanas"
+    __table_args__ = (UniqueConstraint("grupo_id", "lunes", name="uq_rol_semana_grupo_lunes"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grupo_id: Mapped[int] = mapped_column(ForeignKey("grupos.id", ondelete="CASCADE"), index=True)
+    lunes: Mapped[date] = mapped_column(Date, index=True)
+    turno_id: Mapped[int | None] = mapped_column(ForeignKey("turnos.id", ondelete="SET NULL"))
+    dias: Mapped[str] = mapped_column(String(20), default="")  # "0,1,2,3" (0 = lunes)
+
+
+class RolSemanaArea(Base):
+    """Rol de turnos de un área dentro de un grupo: en la semana que empieza en `lunes`, los integrantes del área que son
+    del grupo trabajan `turno_id` los días `dias` (en lugar de lo del grupo). Sin fila esa semana, siguen a su grupo."""
+    __tablename__ = "rol_semanas_area"
+    __table_args__ = (UniqueConstraint("grupo_id", "subgrupo_id", "lunes", name="uq_rol_semana_area"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grupo_id: Mapped[int] = mapped_column(ForeignKey("grupos.id", ondelete="CASCADE"), index=True)
+    subgrupo_id: Mapped[int] = mapped_column(ForeignKey("subgrupos.id", ondelete="CASCADE"), index=True)
+    lunes: Mapped[date] = mapped_column(Date, index=True)
+    turno_id: Mapped[int | None] = mapped_column(ForeignKey("turnos.id", ondelete="SET NULL"))
+    dias: Mapped[str] = mapped_column(String(20), default="")  # "0,1,2,3" (0 = lunes)
 
 
 class GrupoJefe(Base):
@@ -307,16 +461,18 @@ class GrupoJefe(Base):
 
 
 class Subgrupo(Base):
-    """Área dentro de un grupo de planta (p. ej. Calidad, AMP, APT): comparte el ciclo del grupo pero tiene sus jefes.
-    A los integrantes de un área los atienden los jefes del área; los jefes del grupo, a quienes no tienen área."""
+    """Área de la sede (p. ej. Tuberías, Calidad, AMP): es un departamento del catálogo con sus propios jefes.
+    Es independiente del grupo: cada persona tiene un grupo (su rol de turnos) y un área. A los integrantes de un área
+    los atienden los jefes del área; los jefes del grupo, a quienes no tienen área."""
     __tablename__ = "subgrupos"
-    __table_args__ = (UniqueConstraint("grupo_id", "nombre"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    grupo_id: Mapped[int] = mapped_column(ForeignKey("grupos.id", ondelete="CASCADE"), index=True)
+    sede_id: Mapped[int | None] = mapped_column(ForeignKey("sedes.id"), index=True)
+    # Antes el área iba dentro de un grupo; ya no se usa (queda vacío)
+    grupo_id: Mapped[int | None] = mapped_column(ForeignKey("grupos.id", ondelete="SET NULL"), index=True)
     nombre: Mapped[str] = mapped_column(String(80))
 
-    grupo: Mapped[Grupo] = relationship(back_populates="subgrupos")
+    sede: Mapped[Sede | None] = relationship()
     jefes: Mapped[list["Usuario"]] = relationship(secondary="subgrupos_jefes", order_by="Usuario.nombre", viewonly=True)
 
 
@@ -324,6 +480,16 @@ class SubgrupoJefe(Base):
     __tablename__ = "subgrupos_jefes"
 
     subgrupo_id: Mapped[int] = mapped_column(ForeignKey("subgrupos.id", ondelete="CASCADE"), primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class AreaGrupoJefe(Base):
+    """Jefe de un área dentro de un grupo (p. ej. Accesorios del Grupo A): atiende solo a los integrantes del área que
+    son de ese grupo. Si la combinación no tiene jefe, los atienden los jefes de toda el área (subgrupos_jefes)."""
+    __tablename__ = "areas_grupo_jefes"
+
+    subgrupo_id: Mapped[int] = mapped_column(ForeignKey("subgrupos.id", ondelete="CASCADE"), primary_key=True)
+    grupo_id: Mapped[int] = mapped_column(ForeignKey("grupos.id", ondelete="CASCADE"), primary_key=True)
     usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
@@ -335,12 +501,17 @@ class Usuario(Base):
     nombre: Mapped[str] = mapped_column(String(150))
     sede_id: Mapped[int | None] = mapped_column(ForeignKey("sedes.id"), index=True)
     tipo_jornada_id: Mapped[int | None] = mapped_column(ForeignKey("tipos_jornada.id", ondelete="SET NULL"))
+    tipo_empleado_id: Mapped[int | None] = mapped_column(ForeignKey("tipos_empleado.id", ondelete="SET NULL"))
     # Correo corporativo (solo personal de oficinas: oficina, admin, super admin y médico); planta no tiene
     email: Mapped[str | None] = mapped_column(String(150), unique=True, index=True)
     email_personal: Mapped[str | None] = mapped_column(String(150), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     rol: Mapped[str] = mapped_column(String(20), default=ROL_OFICINA)
+    # Tipo de usuario creado por GH (sus permisos); vacío = el tipo del sistema de su rol
+    tipo_usuario_id: Mapped[int | None] = mapped_column(ForeignKey("tipos_usuario.id", ondelete="SET NULL"))
     fecha_ingreso: Mapped[date] = mapped_column(Date)
+    # Día en que se desactivó: su saldo de vacaciones se queda como estaba ese día (no se le generan más periodos)
+    fecha_baja: Mapped[date | None] = mapped_column(Date)
     fecha_nacimiento: Mapped[date | None] = mapped_column(Date)  # en el calendario solo se muestra día y mes
     puesto: Mapped[str | None] = mapped_column(String(120))
     departamento: Mapped[str | None] = mapped_column(String(120))
@@ -387,6 +558,8 @@ class Usuario(Base):
     subgrupo: Mapped["Subgrupo | None"] = relationship()
     sede: Mapped[Sede | None] = relationship()
     tipo_jornada: Mapped[TipoJornada | None] = relationship()
+    tipo_de_empleado: Mapped["TipoEmpleado | None"] = relationship()
+    tipo_usuario: Mapped["TipoUsuario | None"] = relationship(lazy="joined")
     jefe: Mapped["Usuario | None"] = relationship(remote_side="Usuario.id", foreign_keys=[jefe_id])
     periodos: Mapped[list["PeriodoVacaciones"]] = relationship(
         back_populates="usuario", cascade="all, delete-orphan", order_by="PeriodoVacaciones.numero"
@@ -462,6 +635,10 @@ class SolicitudVacaciones(Base):
     # GH la marca como el periodo de días seguidos del empleado (p. ej. los tomó antes de usar SIP-O): ya no se le
     # exige el bloque mínimo en ese periodo
     cuenta_como_bloque: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Excepción pedida por el empleado (DESVIACIONES): la aprueban su jefe y después GH
+    desviacion: Mapped[str | None] = mapped_column(String(20))
+    # Quién de GH autoriza la excepción (la elige el empleado al pedirla)
+    aprobador_gh_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
     estado: Mapped[str] = mapped_column(String(20), default=BORRADOR, index=True)
     comentario: Mapped[str | None] = mapped_column(Text)
     motivo_rechazo: Mapped[str | None] = mapped_column(Text)
@@ -486,7 +663,11 @@ class SolicitudVacaciones(Base):
     aprobador: Mapped[Usuario | None] = relationship(foreign_keys=[aprobador_id])
     revisado_por: Mapped[Usuario | None] = relationship(foreign_keys=[revisado_por_id])
     aprobado_jefe: Mapped[Usuario | None] = relationship(foreign_keys=[aprobado_jefe_id])
+    aprobador_gh: Mapped[Usuario | None] = relationship(foreign_keys=[aprobador_gh_id])
     cancelacion_aprobador: Mapped[Usuario | None] = relationship(foreign_keys=[cancelacion_aprobador_id])
+    # Pasos del flujo del proceso (Solicitar vacaciones o Excepciones) copiados al enviarse; vacío = regla anterior
+    pasos: Mapped[list["PasoSolicitud"]] = relationship(order_by="PasoSolicitud.orden", cascade="all, delete-orphan",
+                                                        back_populates="vacacion")
 
 
 class TipoPermisoSede(Base):
@@ -940,7 +1121,8 @@ class RotacionTurnos(Base):
 
 
 class FlujoAprobacion(Base):
-    """Cadena de aprobación con nombre que GH arma por sede y asigna a tipos de permiso."""
+    """Cadena de aprobación con nombre que GH arma por sede y asigna a tipos de permiso. Los flujos de un proceso
+    (Solicitar vacaciones, Excepciones de vacaciones, Home office) se crean solos: se editan pero no se desactivan."""
     __tablename__ = "flujos_aprobacion"
     __table_args__ = (UniqueConstraint("sede_id", "nombre", name="uq_flujos_aprobacion_sede_nombre"),)
 
@@ -949,6 +1131,7 @@ class FlujoAprobacion(Base):
     nombre: Mapped[str] = mapped_column(String(80))
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     actualizado: Mapped[datetime | None] = mapped_column(DateTime)
+    proceso: Mapped[str | None] = mapped_column(String(30))  # vacaciones | vacaciones_excepcion | home_office
 
     pasos: Mapped[list["FlujoPaso"]] = relationship(order_by="FlujoPaso.orden", cascade="all, delete-orphan")
 
@@ -960,7 +1143,7 @@ class FlujoPaso(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     flujo_id: Mapped[int] = mapped_column(ForeignKey("flujos_aprobacion.id", ondelete="CASCADE"), index=True)
     orden: Mapped[int] = mapped_column(Integer)
-    aprobador: Mapped[str] = mapped_column(String(20))  # jefe | jefe_del_jefe | gh | ti | usuario
+    aprobador: Mapped[str] = mapped_column(String(20))  # jefe | jefe_del_jefe | gh | gh_elegido | ti | usuario
     usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
     teams: Mapped[bool] = mapped_column(Boolean, default=True)
     si_falta: Mapped[str] = mapped_column(String(10), default="omitir")  # omitir | bloquear
@@ -969,11 +1152,14 @@ class FlujoPaso(Base):
 
 
 class PasoSolicitud(Base):
-    """Paso de la cadena copiado a un permiso al enviarse: cambiar la configuración no afecta lo que ya está en curso."""
+    """Paso de la cadena copiado a un permiso o a unas vacaciones al enviarse: cambiar la configuración no afecta
+    lo que ya está en curso."""
     __tablename__ = "solicitud_pasos"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    permiso_id: Mapped[int] = mapped_column(ForeignKey("permisos.id", ondelete="CASCADE"), index=True)
+    permiso_id: Mapped[int | None] = mapped_column(ForeignKey("permisos.id", ondelete="CASCADE"), index=True)
+    vacacion_id: Mapped[int | None] = mapped_column(ForeignKey("solicitudes_vacaciones.id", ondelete="CASCADE"),
+                                                    index=True)
     orden: Mapped[int] = mapped_column(Integer)
     aprobador: Mapped[str] = mapped_column(String(20))
     etiqueta: Mapped[str] = mapped_column(String(120))
@@ -985,7 +1171,8 @@ class PasoSolicitud(Base):
     comentario: Mapped[str | None] = mapped_column(Text)
     canal: Mapped[str | None] = mapped_column(String(10))  # sip | teams
 
-    permiso: Mapped[Permiso] = relationship(back_populates="pasos")
+    permiso: Mapped[Permiso | None] = relationship(back_populates="pasos")
+    vacacion: Mapped[SolicitudVacaciones | None] = relationship(back_populates="pasos")
     usuario: Mapped[Usuario | None] = relationship(foreign_keys=[usuario_id])
     decidido_por: Mapped[Usuario | None] = relationship(foreign_keys=[decidido_por_id])
 
@@ -1005,6 +1192,8 @@ class MovimientoCaseta(Base):
     equipo_codigo: Mapped[str | None] = mapped_column(String(120), index=True)
     con_permiso: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     detalle: Mapped[str | None] = mapped_column(Text)
+    # Ingreso sin permiso que caseta dejó pasar bajo su responsabilidad: por qué lo dejó entrar
+    justificacion: Mapped[str | None] = mapped_column(Text)
     registrado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
     fecha: Mapped[date] = mapped_column(Date, index=True)      # día local de la sede
     hora: Mapped[time] = mapped_column(Time)                   # hora local de la sede
@@ -1012,6 +1201,27 @@ class MovimientoCaseta(Base):
 
     usuario: Mapped[Usuario | None] = relationship(foreign_keys=[usuario_id])
     permiso: Mapped["Permiso | None"] = relationship(foreign_keys=[permiso_id])
+    registrado_por: Mapped[Usuario | None] = relationship(foreign_keys=[registrado_por_id])
+
+
+class SalidaTarde(Base):
+    """Salida tarde (después de su horario) que registra caseta: el empleado se quedó después de la hora de salida de
+    su turno. Es solo un registro (no se aprueba ni se avisa); se ve en el Calendario general y en su ficha."""
+    __tablename__ = "salidas_tarde"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sede_id: Mapped[int | None] = mapped_column(ForeignKey("sedes.id", ondelete="SET NULL"), index=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    fecha: Mapped[date] = mapped_column(Date, index=True)       # día del turno (local de la sede)
+    hora_turno: Mapped[time] = mapped_column(Time)              # hora de salida de su turno
+    hora_salida: Mapped[time] = mapped_column(Time)             # hora en que salió (la de caseta)
+    minutos: Mapped[int] = mapped_column(Integer)               # tiempo después de su horario
+    motivo: Mapped[str | None] = mapped_column(Text)
+    cancelado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    registrado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    creado: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    usuario: Mapped[Usuario] = relationship(foreign_keys=[usuario_id])
     registrado_por: Mapped[Usuario | None] = relationship(foreign_keys=[registrado_por_id])
 
 
@@ -1105,3 +1315,39 @@ class EventoSolicitud(Base):
     estado: Mapped[str | None] = mapped_column(String(20))
     estado_anterior: Mapped[str | None] = mapped_column(String(20))
     detalle: Mapped[str | None] = mapped_column(String(300))
+
+
+class HoraExtra(Base):
+    """Horas de más que el jefe pide para alguien de su personal y GH de la sede autoriza.
+
+    - Destino «pago»: hora extra para nómina (dobles y triples según la Ley Federal del Trabajo).
+    - Destino «tiempo»: tiempo por tiempo; paga horas que la persona debe por permisos de «Reposición de tiempo».
+    Se pide antes (solicitado → autorizado o rechazado); pasado el día, el jefe confirma las horas reales (nunca más
+    de lo autorizado). Sin confirmar, no cuenta.
+    """
+    __tablename__ = "horas_extra"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    sede_id: Mapped[int | None] = mapped_column(ForeignKey("sedes.id", ondelete="SET NULL"), index=True)
+    lote: Mapped[int | None] = mapped_column(Integer, index=True)   # pedida junto para varias personas
+    fecha: Mapped[date] = mapped_column(Date, index=True)
+    hora_inicio: Mapped[time] = mapped_column(Time)
+    hora_fin: Mapped[time] = mapped_column(Time)
+    horas: Mapped[float] = mapped_column(Float)                      # autorizadas (las que se pidieron)
+    horas_reales: Mapped[float | None] = mapped_column(Float)        # las que confirmó el jefe; vacío = sin confirmar
+    destino: Mapped[str] = mapped_column(String(10))                 # pago | tiempo
+    motivo: Mapped[str] = mapped_column(Text)
+    estado: Mapped[str] = mapped_column(String(20), default="solicitado", index=True)  # solicitado|autorizado|rechazado|cancelado
+    solicitado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"), index=True)
+    revisado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    fecha_revision: Mapped[datetime | None] = mapped_column(DateTime)
+    motivo_rechazo: Mapped[str | None] = mapped_column(Text)
+    confirmado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    fecha_confirmacion: Mapped[datetime | None] = mapped_column(DateTime)
+    creado: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    usuario: Mapped[Usuario] = relationship(foreign_keys=[usuario_id])
+    solicitado_por: Mapped[Usuario | None] = relationship(foreign_keys=[solicitado_por_id])
+    revisado_por: Mapped[Usuario | None] = relationship(foreign_keys=[revisado_por_id])
+    confirmado_por: Mapped[Usuario | None] = relationship(foreign_keys=[confirmado_por_id])

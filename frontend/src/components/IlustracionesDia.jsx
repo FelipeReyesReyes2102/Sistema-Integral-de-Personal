@@ -471,3 +471,91 @@ export function EscenaPermiso() {
     </svg>
   )
 }
+
+/**
+ * Aniversario en la empresa: medalla dorada con los años cumplidos, colgando de su listón, entre laureles, con rayos
+ * de reflector, destellos y confeti sobre fondo azul de gala. El número del día es una moneda dorada (CSS).
+ */
+export function EscenaAniversario({ anios = null }) {
+  const cx = 80
+  const cy = 64
+  const rayos = Array.from({ length: 16 }, (_, i) => {
+    const a1 = (i / 16) * Math.PI * 2
+    const a2 = a1 + Math.PI / 32
+    const r = 120
+    return `M${cx} ${cy} L${cx + Math.cos(a1) * r} ${cy + Math.sin(a1) * r} L${cx + Math.cos(a2) * r} ${cy + Math.sin(a2) * r} Z`
+  })
+  // Laureles: hojas a lo largo de un arco a cada lado de la medalla
+  const laurel = (lado) => Array.from({ length: 7 }, (_, i) => {
+    const a = (100 + i * 17) * (Math.PI / 180)
+    const r = 31
+    const x = cx + lado * -Math.cos(a) * r
+    const y = cy + Math.sin(a) * r * 0.95 - 4
+    const giro = lado * (i * 17 - 10)
+    return <ellipse key={`${lado}-${i}`} cx={x} cy={y} rx="2.6" ry="5.6" transform={`rotate(${giro} ${x} ${y})`} />
+  })
+  const destello = (x, y, s, color = '#fff') => (
+    <path key={`${x}-${y}`} d={`M${x} ${y - s} L${x + s * 0.28} ${y - s * 0.28} L${x + s} ${y} L${x + s * 0.28} ${y + s * 0.28} L${x} ${y + s} L${x - s * 0.28} ${y + s * 0.28} L${x - s} ${y} L${x - s * 0.28} ${y - s * 0.28} Z`} fill={color} />
+  )
+  const confeti = [[22, 40, '#f472b6', 30], [134, 34, '#22d3ee', -25], [30, 88, '#fbbf24', 55], [128, 92, '#a3e635', -40],
+    [148, 62, '#f472b6', 15], [12, 64, '#22d3ee', -10], [112, 18, '#fbbf24', 40], [46, 16, '#a3e635', -55]]
+  return (
+    <svg className="escena" viewBox="0 0 160 110" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <radialGradient id="an-fondo" cx="50%" cy="58%" r="70%">
+          <stop offset="0" stopColor="#2b4db8" />
+          <stop offset=".55" stopColor="#1e2f7a" />
+          <stop offset="1" stopColor="#0d1440" />
+        </radialGradient>
+        <radialGradient id="an-oro" cx="38%" cy="32%" r="75%">
+          <stop offset="0" stopColor="#fff7d1" />
+          <stop offset=".35" stopColor="#fcd34d" />
+          <stop offset=".8" stopColor="#d97706" />
+          <stop offset="1" stopColor="#92400e" />
+        </radialGradient>
+        <radialGradient id="an-brillo" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stopColor="#fde68a" stopOpacity=".55" />
+          <stop offset="1" stopColor="#fde68a" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="160" height="110" fill="url(#an-fondo)" />
+      {/* Rayos de reflector y resplandor detrás de la medalla */}
+      <g fill="#fde68a" opacity=".09">{rayos.map((d) => <path key={d} d={d} />)}</g>
+      <circle cx={cx} cy={cy} r="42" fill="url(#an-brillo)" />
+      {/* Listón en V */}
+      <path d="M58 -2 L70 -2 L84 46 L74 48 Z" fill="#dc2626" />
+      <path d="M61.5 -2 L65.5 -2 L79 46.5 L76 47 Z" fill="#fff" opacity=".85" />
+      <path d="M102 -2 L90 -2 L76 46 L86 48 Z" fill="#1d4ed8" />
+      <path d="M98.5 -2 L94.5 -2 L81 46.5 L84 47 Z" fill="#fff" opacity=".85" />
+      <rect x="72" y="42" width="16" height="7" rx="1.5" fill="url(#an-oro)" stroke="#92400e" strokeWidth=".6" />
+      {/* Laureles */}
+      <g fill="#facc15" stroke="#a16207" strokeWidth=".5">{laurel(1)}{laurel(-1)}</g>
+      {/* Medalla */}
+      <circle cx={cx} cy={cy} r="21" fill="#92400e" />
+      <circle cx={cx} cy={cy} r="20" fill="url(#an-oro)" />
+      <circle cx={cx} cy={cy} r="15.5" fill="none" stroke="#b45309" strokeWidth=".8" strokeDasharray="1.2 1.6" />
+      <circle cx={cx} cy={cy} r="13.5" fill="#fbbf24" stroke="#b45309" strokeWidth=".6" />
+      {anios
+        ? (
+          <>
+            <text x={cx} y={cy + 4.5} textAnchor="middle" fontSize={anios > 9 ? 13 : 16} fontWeight="900" fill="#78350f"
+              fontFamily="system-ui, sans-serif">{anios}</text>
+            <text x={cx} y={cy + 10.5} textAnchor="middle" fontSize="4.6" fontWeight="800" letterSpacing=".6" fill="#92400e"
+              fontFamily="system-ui, sans-serif">{anios === 1 ? 'AÑO' : 'AÑOS'}</text>
+          </>
+        )
+        : destello(cx, cy, 9, '#78350f')}
+      {/* Brillo en la orilla de la medalla */}
+      <path d={`M${cx - 15} ${cy - 9} A17 17 0 0 1 ${cx - 4} ${cy - 17}`} stroke="#fff" strokeWidth="1.6" strokeLinecap="round" fill="none" opacity=".7" />
+      {/* Destellos */}
+      {destello(108, 44, 4)}
+      {destello(50, 40, 3, '#fde68a')}
+      {destello(114, 86, 2.6, '#fde68a')}
+      {destello(44, 84, 2.4)}
+      {destello(140, 16, 2.2)}
+      {/* Confeti */}
+      <g>{confeti.map(([x, y, c, r]) => <rect key={`${x}-${y}`} x={x} y={y} width="4" height="2" rx=".4" fill={c} transform={`rotate(${r} ${x + 2} ${y + 1})`} />)}</g>
+      <g fill="#fde68a"><circle cx="18" cy="24" r="1.1" /><circle cx="146" cy="44" r="1.2" /><circle cx="64" cy="100" r="1" /><circle cx="100" cy="104" r="1.1" /></g>
+    </svg>
+  )
+}

@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session
 from .. import horarios, rotacion
 from ..database import get_db
 from ..models import Grupo, Turno, Usuario
-from ..security import ahora, auditar, get_current_user, require_config
+from ..security import ahora, auditar, get_current_user, require_permiso
+
+require_config = require_permiso("configuracion.turnos")  # Configuración → Turnos y rotación
 from ..sedes import Alcance, alcance, hoy_de
 
 router = APIRouter(prefix="/api", tags=["rotación de turnos"])

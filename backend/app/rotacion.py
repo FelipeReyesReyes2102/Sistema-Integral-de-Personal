@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import correo
+from . import correo, reglas
 from .database import SessionLocal
 from .models import Grupo, NotificacionCorreo, RotacionTurnos, Sede, Turno, Usuario, correo_contacto
 from .security import ahora
@@ -61,17 +61,68 @@ def rota(cfg: RotacionTurnos, grupo: Grupo) -> bool:
     return bool(cfg.activo and grupo.en_rotacion)
 
 
+def turno_rol(grupo: Grupo, fecha: date, patron=None, cambios=None) -> int:
+    """Rol por patrón: turno (id) que el grupo trabaja ese día, con los cambios hechos a mano (0 = descansa)."""
+    cambios = grupo.cambios_rol() if cambios is None else cambios
+    if fecha in cambios:
+        return cambios[fecha]
+    patron = reglas.parse_patron(grupo.patron_turnos) if patron is None else patron
+    return reglas.turno_patron(patron, grupo.fecha_inicio_ciclo, fecha) if grupo.fecha_inicio_ciclo else 0
+
+
+def turno_patron(grupo: Grupo, fecha: date) -> int | None:
+    """Rol por patrón: el turno del día; si ese día descansa, el de su siguiente día de trabajo."""
+    patron = reglas.parse_patron(grupo.patron_turnos)
+    if not patron or not grupo.fecha_inicio_ciclo or not any(patron):
+        return None
+    cambios = grupo.cambios_rol()
+    for i in range(len(patron) + 7):
+        tid = turno_rol(grupo, fecha + timedelta(days=i), patron, cambios)
+        if tid:
+            return tid
+    return None
+
+
 def turno_asignado(cfg: RotacionTurnos, grupo: Grupo, fecha: date) -> int | None:
-    """Turno que le corresponde al grupo: el de la rotación si rota; si no, su turno fijo (o None)."""
+    """Turno que le corresponde al grupo: el de su semana en Rol de turnos; si no la tiene, el de su rol por patrón,
+    el de la rotación si rota o su turno fijo."""
+    if (semana := grupo.semana_rol(fecha)) is not None and semana.turno_id:
+        return semana.turno_id
+    if grupo.tipo_ciclo == "patron":
+        return turno_patron(grupo, fecha) or grupo.turno_fijo_id
     if rota(cfg, grupo):
         return turno_de_grupo(cfg, grupo, fecha)
     return grupo.turno_fijo_id
 
 
+def turno_de_area(grupo: Grupo, subgrupo_id: int | None, fecha: date) -> int | None:
+    """Turno del área dentro del grupo en esa semana (Rol de turnos por área), si lo tiene."""
+    s = grupo.semana_area(subgrupo_id, fecha)
+    return s.turno_id if s is not None else None
+
+
+def turno_grupo(db: Session, grupo: Grupo, fecha: date | None = None, excepto: int | None = None,
+                subgrupo_id: int | None = None) -> int | None:
+    """Horario que tiene el grupo en la fecha: el de su rol, su rotación o su turno fijo; si el grupo no lo define,
+    el turno que comparten todos sus integrantes activos (sin contar a `excepto`). None: el grupo no tiene uno solo.
+    Con `subgrupo_id`, primero el del área dentro del grupo si esa semana tiene uno."""
+    if tid := turno_de_area(grupo, subgrupo_id, fecha or date.today()):
+        return tid
+    tid = turno_asignado(config(db, grupo.sede_id), grupo, fecha or date.today())
+    if tid:
+        return tid
+    q = (select(Usuario.turno_id).where(Usuario.grupo_id == grupo.id, Usuario.activo.is_(True), Usuario.turno_id.is_not(None))
+         .distinct())
+    if excepto:
+        q = q.where(Usuario.id != excepto)
+    ids = db.scalars(q).all()
+    return ids[0] if len(ids) == 1 else None
+
+
 def turno_efectivo(db: Session, usuario: Usuario, fecha: date) -> Turno | None:
     cfg = config(db, usuario.sede_id)
     if usuario.grupo is not None:
-        tid = turno_asignado(cfg, usuario.grupo, fecha)
+        tid = turno_de_area(usuario.grupo, usuario.subgrupo_id, fecha) or turno_asignado(cfg, usuario.grupo, fecha)
         if tid:
             return db.get(Turno, tid)
     return usuario.turno
@@ -83,11 +134,10 @@ def sincronizar(db: Session, sede_id: int | None, hoy: date | None = None) -> in
     cfg = config(db, sede_id)
     cambios = 0
     for g in db.scalars(select(Grupo).where(Grupo.sede_id == sede_id)):
-        tid = turno_asignado(cfg, g, hoy)  # grupos que rotan y grupos con turno fijo
-        if not tid:
-            continue
+        tid_grupo = turno_asignado(cfg, g, hoy)  # grupos que rotan y grupos con turno fijo
         for u in db.scalars(select(Usuario).where(Usuario.grupo_id == g.id, Usuario.activo.is_(True))):
-            if u.turno_id != tid:
+            tid = turno_de_area(g, u.subgrupo_id, hoy) or tid_grupo  # su área en el grupo puede tener otro
+            if tid and u.turno_id != tid:
                 u.turno_id = tid
                 cambios += 1
     cfg.ultima_sincronizacion = hoy

@@ -262,7 +262,7 @@ def _quien(paso) -> str:
 def _etapa(tipo: str, s) -> tuple[str, str]:
     """(clave, texto) de en qué va la solicitud."""
     if s.estado == SOLICITADO:
-        if tipo == "permiso" and s.pasos:
+        if getattr(s, "pasos", None):
             paso = flujos.actual(s)
             if paso is not None:
                 return "pendiente_paso", f"Pendiente de aprobación: {_quien(paso)}"

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, CircleAlert, CircleMinus, Copy, PlugZap, RotateCcw, Save, XCircle } from 'lucide-react'
 import { api } from '../api'
+import { confirmar } from './Dialogos'
 
 const ORIGEN = { configuracion: 'guardado en la aplicación', env: 'desde .env' }
 
@@ -70,7 +71,7 @@ export default function ConfigMicrosoft() {
   }
 
   async function restaurar() {
-    if (!window.confirm('¿Borrar lo guardado aquí y volver a usar los valores del archivo .env del servidor?')) return
+    if (!await confirmar('¿Borrar lo guardado aquí y volver a usar los valores del archivo .env del servidor?', { peligro: true })) return
     try {
       aplicar(await api('/admin/config/microsoft', { method: 'DELETE' }))
       setMsg({ ok: true, t: 'Se restauraron los valores de .env.' })

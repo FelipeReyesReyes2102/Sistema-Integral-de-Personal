@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ExternalLink, Image, Link2, RefreshCw, Unplug, UploadCloud } from 'lucide-react'
 import { api } from '../api'
+import { confirmar } from './Dialogos'
 
 /** Super administrador: biblioteca de SharePoint donde se guardan las fotos de los empleados. */
 export default function ConfigFotos() {
@@ -29,13 +30,13 @@ export default function ConfigFotos() {
     (r) => `Biblioteca conectada: ${r.drive_nombre} / ${r.carpeta}.`)
   const activar = (activo) => ejecutar('activo', () => api('/fotos-sharepoint/activo', { method: 'PUT', body: { activo } }),
     activo ? 'Las fotos nuevas se guardarán en SharePoint.' : 'Pausado: las fotos nuevas se guardan en el servidor.')
-  const mover = () => {
-    if (!window.confirm(`Se subirán ${d.en_servidor} fotos a SharePoint. Cada foto se borra del servidor solo cuando SharePoint confirma que la recibió completa. ¿Continuar?`)) return
+  const mover = async () => {
+    if (!await confirmar(`Se subirán ${d.en_servidor} fotos a SharePoint. Cada foto se borra del servidor solo cuando SharePoint confirma que la recibió completa. ¿Continuar?`)) return
     ejecutar('mover', () => api('/fotos-sharepoint/mover', { method: 'POST' }),
       (r) => `${r.movidas} fotos movidas a SharePoint.${r.pendientes ? ` ${r.pendientes} siguen en el servidor.` : ''}${r.errores?.length ? ' Errores: ' + r.errores.join(' · ') : ''}`)
   }
   async function actualizarMicrosoft() {
-    if (!window.confirm('Se volverá a traer de Microsoft la foto de cada empleado activo con cuenta de Microsoft, en la mayor resolución disponible (432×432). Las que no cambiaron no se tocan y a quien no tenga foto en Microsoft se le conserva la actual. ¿Continuar?')) return
+    if (!await confirmar('Se volverá a traer de Microsoft la foto de cada empleado activo con cuenta de Microsoft, en la mayor resolución disponible (432×432). Las que no cambiaron no se tocan y a quien no tenga foto en Microsoft se le conserva la actual. ¿Continuar?')) return
     setOcupado('microsoft'); setError(''); setAviso('')
     const suma = { revisadas: 0, actualizadas: 0, sin_foto: 0, iguales: 0, errores: [] }
     try {
@@ -55,8 +56,8 @@ export default function ConfigFotos() {
       setError(e.message + (suma.revisadas ? ` (se alcanzaron a revisar ${suma.revisadas}; ${suma.actualizadas} actualizadas)` : ''))
     } finally { setOcupado('') }
   }
-  const desconectar = () => {
-    if (!window.confirm('Las fotos nuevas volverán a guardarse en el servidor. Las que ya están en SharePoint se seguirán leyendo de ahí. ¿Desconectar?')) return
+  const desconectar = async () => {
+    if (!await confirmar('Las fotos nuevas volverán a guardarse en el servidor. Las que ya están en SharePoint se seguirán leyendo de ahí. ¿Desconectar?', { peligro: true })) return
     ejecutar('desconectar', () => api('/fotos-sharepoint', { method: 'DELETE' }), 'Biblioteca desconectada.')
   }
 

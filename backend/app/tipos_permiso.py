@@ -26,7 +26,7 @@ BASE = [
 ]
 NOMBRES_BASE = {c: n for c, n, *_ in BASE} | {"consulta_medica": "Consulta médica"}
 OTRO = "otro_permiso"  # categoría del calendario para los tipos agregados por la sede
-SALIDA_EQUIPO = "salida_de_equipo"  # se pide como permiso pero no cuenta como permiso: va aparte
+SALIDA_EQUIPO = "salida_de_equipo"  # ya no se usa: no se puede pedir ni se ve en la configuración ni en caseta
 
 
 def categoria(clave: str) -> str:
@@ -41,6 +41,7 @@ def de_sede(db: Session, sede_id: int | None, solo_activos: bool = False) -> lis
         return []
     filas = list(db.scalars(select(TipoPermisoSede).where(TipoPermisoSede.sede_id == sede_id)
                             .order_by(TipoPermisoSede.orden, TipoPermisoSede.id)))
+    filas = [t for t in filas if t.clave != SALIDA_EQUIPO]  # la salida de equipo ya no se pide como permiso
     claves = {t.clave for t in filas}
     faltan = [b for b in BASE if b[0] not in claves]
     if faltan:
@@ -60,7 +61,13 @@ def de_sede(db: Session, sede_id: int | None, solo_activos: bool = False) -> lis
 
 
 def obtener(db: Session, sede_id: int | None, clave: str) -> TipoPermisoSede | None:
-    return next((t for t in de_sede(db, sede_id) if t.clave == clave), None)
+    # Mientras se arma un calendario de muchas personas (db.info["tipos_cache"]), los tipos de cada sede se leen una vez
+    cache = db.info.get("tipos_cache")
+    if cache is None:
+        return next((t for t in de_sede(db, sede_id) if t.clave == clave), None)
+    if sede_id not in cache:
+        cache[sede_id] = {t.clave: t for t in de_sede(db, sede_id)}
+    return cache[sede_id].get(clave)
 
 
 def nombre(db: Session | None, sede_id: int | None, clave: str) -> str:
