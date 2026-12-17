@@ -3858,3 +3858,11 @@ html.pantalla-fija .motivo-general { margin-bottom: 6px; padding: 6px 10px; }
 html.pantalla-fija .accesos-titulo, html.pantalla-fija .mg-ayuda { display: none; }
 html.pantalla-fija .motivo-general > div { margin-top: 6px !important; }
 html.pantalla-fija .motivo-general select, html.pantalla-fija .motivo-general input:not([type=checkbox]) { padding-top: 6px; padding-bottom: 6px; }
+/* Caseta: elegir otro aprobador del ingreso por retardo */
+.aprobadores-lista { max-height: 50vh; overflow-y: auto; }
+.aprobador-opcion { width: 100%; font: inherit; color: inherit; background: var(--card, #fff); cursor: pointer; text-align: left; }
+.aprobador-opcion:hover:not(:disabled) { border-color: var(--primary); background: var(--primary-light); }
+.aprobador-opcion.actual { opacity: .7; cursor: default; border-left-color: #ef6c00 !important; }
+.pill.aprobador-directo { background: #e8f1fd; color: #0d3c78; }
+.pill.aprobador-jefe { background: #eceff4; color: #374151; }
+.pill.aprobador-gh { background: #f3e8ff; color: #6b21a8; }

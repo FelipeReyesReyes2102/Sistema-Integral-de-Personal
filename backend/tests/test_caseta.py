@@ -153,3 +153,39 @@ def test_permisos_del_mes_en_caseta():
     assert d["total"] == sum(len(x["permisos"]) for x in d["dias"])
     assert cas.get("/api/caseta/mes", params={"anio": hoy.year, "mes": 13}).status_code == 422
     assert entrar("ana@empresa.com").get("/api/caseta/mes", params={"anio": hoy.year, "mes": hoy.month}).status_code == 403
+
+
+def test_caseta_elige_otro_aprobador_si_no_esta_el_jefe(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(correo, "enviar", lambda cfg, dest, asunto, h, t: enviados.append((dest, asunto)))
+    cas = _caseta()
+    carlos = next(e for e in cas.get("/api/caseta/empleados", params={"q": "perez"}).json() if e["nombre"] == "Carlos Pérez")
+    lista = cas.get("/api/caseta/aprobadores", params={"usuario_id": carlos["id"]}).json()
+    assert lista[0]["nombre"] == "Laura Martínez" and lista[0]["etiqueta"] == "Jefe directo"
+    gh = next(a for a in lista if a["etiqueta"] == "GH")
+    assert carlos["id"] not in [a["id"] for a in lista]
+
+    # Se pide al jefe directo y, como no está, caseta lo cambia a GH: a GH le llega el aviso y lo puede autorizar
+    r = cas.post("/api/caseta/retardos", json={"usuario_id": carlos["id"], "hora_llegada": _despues(carlos["entrada_hoy"], 20)})
+    assert r.status_code == 201, r.text
+    ret = r.json()
+    assert ret["aprobador_id"] == lista[0]["id"]
+    enviados.clear()
+    with SessionLocal() as db:
+        ana = db.query(Usuario).filter(Usuario.email == "ana@empresa.com").one().id
+    assert cas.post(f"/api/caseta/retardos/{ret['id']}/aprobador", json={"aprobador_id": ana}).status_code == 422
+    c = cas.post(f"/api/caseta/retardos/{ret['id']}/aprobador", json={"aprobador_id": gh["id"]})
+    assert c.status_code == 200, c.text
+    assert c.json()["aprobador_id"] == gh["id"] and c.json()["aprobador_nombre"] == gh["nombre"]
+    assert any("admin@empresa.com" in d for d, _ in enviados)
+    adm = entrar("admin@empresa.com", "Admin123")
+    assert adm.post(f"/api/permisos/{ret['id']}/validar", json={"tipo_nomina": "sin_goce"}).status_code == 200
+    # Ya autorizado no se cambia
+    assert cas.post(f"/api/caseta/retardos/{ret['id']}/aprobador", json={"aprobador_id": lista[0]["id"]}).status_code == 400
+    _limpiar(ret["id"])
+
+    # También se puede elegir al registrar
+    r = cas.post("/api/caseta/retardos", json={"usuario_id": carlos["id"], "hora_llegada": _despues(carlos["entrada_hoy"], 15),
+                                               "aprobador_id": gh["id"]})
+    assert r.status_code == 201 and r.json()["aprobador_id"] == gh["id"] and r.json()["va_a_gh"]
+    _limpiar(r.json()["id"])

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Clock, CloudRain, Eye, EyeOff, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Clock, CloudRain, Eye, EyeOff, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserCog, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { MODO_CASETA } from '../appCaseta'
 import { useAuth } from '../auth'
@@ -165,6 +165,7 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
   const [ocupado, setOcupado] = useState(false)
   const [fijo, setFijo] = useState(leerFijo)   // escáner fijo visible (se recuerda en este equipo)
   const [ultimo, setUltimo] = useState(null)   // resultado del último ingreso automático
+  const [cambiar, setCambiar] = useState(null)   // retardo al que se le cambia el aprobador
   const [general, setGeneralEstado] = useState(leerGeneral)   // motivo general de llegada tarde activo hoy
   const setGeneral = (m) => { guardarGeneral(m); setGeneralEstado(m) }
   const enCurso = useRef(false)
@@ -228,7 +229,7 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
       } else if (/ingreso por retardo/.test(rev.mensaje)) {
         const r = await api('/caseta/retardos', { method: 'POST', body: { usuario_id: quien.id } })
         const a = r.va_a_gh ? `GH (${r.aprobador_nombre || 'Gestión Humana'})` : r.aprobador_nombre
-        setUltimo({ estado: 'tarde', persona: quien, hora: r.hora_fin,
+        setUltimo({ estado: 'tarde', persona: quien, hora: r.hora_fin, retardo: r,
           mensaje: `Llegó tarde (entrada ${r.hora_inicio}). Se pidió su ingreso a ${a}; espera la autorización.` })
         vibrarTarde()
         onRetardo?.()
@@ -260,8 +261,9 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
         </div>
       )}
       {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
-      {qr && <Escanear formato="qr" texto={`Escanear QR · ${tipo === 'entrada' ? 'ingreso' : 'salida'}`} onCodigo={leido} ocupado={ocupado} soloManual={fijo} />}
-      {ultimo && <UltimoIngreso u={ultimo} onCerrar={() => setUltimo(null)} onOpciones={ultimo.persona && ultimo.estado === 'no' ? () => { setPersona(ultimo.persona); setUltimo(null) } : null} />}
+      {qr && <Escanear formato="qr" texto={`Escanear QR · ${tipo === 'entrada' ? 'ingreso' : 'salida'}`} onCodigo={leido} ocupado={ocupado} soloManual />}
+      {ultimo && <UltimoIngreso u={ultimo} onCerrar={() => setUltimo(null)}
+        onCambiarAprobador={ultimo.retardo && ultimo.estado === 'tarde' ? () => setCambiar(ultimo.retardo) : null} onOpciones={ultimo.persona && ultimo.estado === 'no' ? () => { setPersona(ultimo.persona); setUltimo(null) } : null} />}
       <div className="bp-input" style={{ marginTop: qr ? 12 : 0 }}><Search size={16} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o apellido" />
       </div>
@@ -278,6 +280,9 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
         </div>
       )}
       {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
+      {cambiar && <CambiarAprobador retardo={cambiar} onCerrar={() => setCambiar(null)}
+        onHecho={(r) => { setCambiar(null); setUltimo((u) => (u && u.retardo?.id === r.id ? { ...u, retardo: r,
+          mensaje: `Llegó tarde (entrada ${r.hora_inicio}). Se pidió su ingreso a ${r.aprobador_nombre}; espera la autorización.` } : u)); onRetardo?.() }} />}
       {persona && <ConfirmarEmpleado key={`${persona.id}-${tipo}`} persona={persona} tipo={tipo} onCerrar={() => setPersona(null)}
         onCambio={onCambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} general={tipo === 'entrada' ? general : ''} />}
     </div>
@@ -287,7 +292,7 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
 const TITULOS = { ok: 'INGRESO REGISTRADO', general: 'INGRESO · MOTIVO GENERAL', tarde: 'LLEGÓ TARDE · ESPERANDO AUTORIZACIÓN', no: 'NO PUEDE INGRESAR' }
 
 /** Tarjeta del último QR leído: foto grande para reconocer a la persona y el resultado en su color. */
-function UltimoIngreso({ u, onCerrar, onOpciones }) {
+function UltimoIngreso({ u, onCerrar, onOpciones, onCambiarAprobador }) {
   return (
     <div className={`ingreso-ultimo ${u.estado}`} role="status">
       {u.persona && <Avatar usuario={{ id: u.persona.id, nombre: u.persona.nombre, tiene_foto: u.persona.tiene_foto }} tam={84} />}
@@ -297,16 +302,61 @@ function UltimoIngreso({ u, onCerrar, onOpciones }) {
         <div style={{ fontSize: 13, marginTop: 2 }}>{u.mensaje}</div>
         {u.hora && <div className="muted" style={{ fontSize: 12 }}>{u.repetido ? 'Ya se había registrado a las' : 'A las'} {u.hora}</div>}
         {onOpciones && <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={onOpciones}><PenLine size={14} /> Ver opciones</button>}
+        {onCambiarAprobador && <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={onCambiarAprobador}><UserCog size={14} /> Cambiar aprobador</button>}
       </div>
       <button className="icon-btn plain" title="Cerrar" onClick={onCerrar}><X size={16} /></button>
     </div>
   )
 }
 
+/** No está su jefe directo: elegir a otro jefe o a GH para que autorice el ingreso (se le avisa por correo y Teams). */
+function CambiarAprobador({ retardo, onCerrar, onHecho }) {
+  const [lista, setLista] = useState(null)
+  const [q, setQ] = useState('')
+  const [error, setError] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  useEffect(() => {
+    api('/caseta/aprobadores', { query: { usuario_id: retardo.usuario_id } }).then(setLista).catch((e) => setError(e.message))
+  }, [retardo.usuario_id])
+  const norm = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const visibles = (lista || []).filter((a) => norm(`${a.nombre} ${a.puesto || ''} ${a.etiqueta}`).includes(norm(q.trim())))
+  async function elegir(a) {
+    setOcupado(true); setError('')
+    try {
+      onHecho(await api(`/caseta/retardos/${retardo.id}/aprobador`, { method: 'POST', body: { aprobador_id: a.id } }))
+    } catch (e) { setError(e.message) } finally { setOcupado(false) }
+  }
+  return (
+    <Modal titulo="¿Quién autoriza el ingreso?" onClose={onCerrar}>
+      <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+        Ingreso de <b>{retardo.nombre}</b>. Ahora lo autoriza <b>{retardo.aprobador_nombre || 'GH'}</b>. Elige a otra persona si no está;
+        se le avisa por correo y Teams, y la solicitud anterior deja de servir.
+      </p>
+      <input placeholder="Buscar jefe o GH" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '100%', marginBottom: 8 }} />
+      {error && <div className="alerta error" style={{ marginBottom: 8 }}>{error}</div>}
+      {!lista && !error && <div className="muted">Cargando…</div>}
+      <div className="caseta-lista aprobadores-lista">
+        {visibles.map((a) => (
+          <button key={a.id} type="button" className={`caseta-item compacto aprobador-opcion${a.id === retardo.aprobador_id ? ' actual' : ''}`}
+            disabled={ocupado || a.id === retardo.aprobador_id} onClick={() => elegir(a)}>
+            <Avatar usuario={{ id: a.id, nombre: a.nombre }} tam={30} />
+            <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+              <div><b>{a.nombre}</b> <span className={`pill aprobador-${a.etiqueta === 'GH' ? 'gh' : a.etiqueta === 'Jefe directo' ? 'directo' : 'jefe'}`}>{a.etiqueta}</span></div>
+              <div className="muted" style={{ fontSize: 12 }}>{a.id === retardo.aprobador_id ? 'Aprobador actual' : a.puesto || ''}{!a.con_correo ? ' · sin correo: lo verá en SIP-O' : ''}</div>
+            </div>
+          </button>
+        ))}
+        {lista && !visibles.length && <div className="muted" style={{ padding: 8 }}>Nadie coincide con la búsqueda.</div>}
+      </div>
+    </Modal>
+  )
+}
+
 /** Ingresos de hoy: verde a tiempo; naranja a destiempo (esperando a su jefe o con permiso de caseta); al autorizarse
  *  el retardo cambia a verde con una animación. */
-function IngresosHoy({ version, retardos, aprobados }) {
+function IngresosHoy({ version, retardos, aprobados, onRetardo }) {
   const [movs, setMovs] = useState([])
+  const [cambiar, setCambiar] = useState(null)
   const cargar = () => api('/caseta/movimientos', { query: { clase: 'persona' } }).then(setMovs).catch(() => {})
   useEffect(() => { cargar() }, [version])
   const deRetardo = new Map()
@@ -319,6 +369,7 @@ function IngresosHoy({ version, retardos, aprobados }) {
     filas.push({
       clave: `r${r.id}`, hora: r.hora_fin, persona: { id: r.usuario_id, nombre: r.nombre, tiene_foto: r.tiene_foto },
       estado: r.estado === 'validado' ? 'ok' : r.estado === 'rechazado' ? 'no' : 'tarde', anim: aprobados.has(r.id),
+      retardo: r.estado === 'solicitado' ? r : null,
       texto: r.estado === 'validado' ? `Retardo autorizado por ${r.autorizo || 'su jefe'} (entrada ${r.hora_inicio})${m ? ` · ingresó ${m.hora}` : ''}`
         : r.estado === 'rechazado' ? `Acceso denegado por ${r.autorizo || 'su jefe'}${r.motivo_rechazo ? `: ${r.motivo_rechazo}` : ''}`
           : `Llegó tarde (entrada ${r.hora_inicio}) · esperando a ${quien || 'su jefe'}`,
@@ -352,10 +403,12 @@ function IngresosHoy({ version, retardos, aprobados }) {
               <div><b>{f.hora}</b> · {f.persona?.nombre || 'Ingreso'}</div>
               <div className="muted" style={{ fontSize: 12 }}>{f.texto}</div>
             </div>
+            {f.retardo && <button className="btn btn-sm" title="Pedir a otro aprobador" onClick={() => setCambiar(f.retardo)}><UserCog size={14} /> Aprobador</button>}
             {f.estado === 'ok' ? <CheckCircle2 size={18} /> : f.estado === 'general' ? <CloudRain size={18} /> : f.estado === 'tarde' ? <Hourglass size={18} /> : <XCircle size={18} />}
           </div>
         ))}
       </div>
+      {cambiar && <CambiarAprobador retardo={cambiar} onCerrar={() => setCambiar(null)} onHecho={() => { setCambiar(null); onRetardo?.() }} />}
     </div>
   )
 }
@@ -577,7 +630,7 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
       </div>
       <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
       <div className="accesos-desplazable">
-        {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} />}
+        {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />}
         <Visitas modo={modo} lista={visitas} onCambio={cambio} />
         <MovimientosHoy version={version} clase="persona" />
       </div>

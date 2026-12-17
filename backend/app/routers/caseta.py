@@ -73,7 +73,7 @@ def _fila(db: Session, p: Permiso) -> dict:
             "hora_inicio": None if por_dias else p.hora_inicio.strftime("%H:%M"),
             "hora_fin": None if por_dias else p.hora_fin.strftime("%H:%M"), "horas": p.horas,
             "motivo": p.motivo, "autorizo": p.revisado_por.nombre if p.revisado_por else None,
-            "aprobador_nombre": p.aprobador.nombre if p.aprobador else None,
+            "aprobador_nombre": p.aprobador.nombre if p.aprobador else None, "aprobador_id": p.aprobador_id,
             "va_a_gh": p.aprobador is None or (p.aprobador.rol in ROLES_ADMIN and p.aprobador_id != u.jefe_id),
             "registrado_por": p.registrado_por.nombre if p.registrado_por else None,
             "motivo_rechazo": p.motivo_rechazo, "motivo_pendiente": bool(p.motivo_rechazo_pendiente),
@@ -232,6 +232,44 @@ class RetardoIn(BaseModel):
     hora_llegada: time | None = None   # sin hora: se toma la hora actual del servidor (la app no deja cambiarla)
     motivo: str | None = Field(None, max_length=500)
     enviar_gh: bool = False    # el jefe inmediato no está en planta: lo valida GH
+    aprobador_id: int | None = None   # otro aprobador elegido por caseta (de la lista de /caseta/aprobadores)
+
+
+class AprobadorIn(BaseModel):
+    aprobador_id: int
+
+
+def _jefe_directo(db: Session, emp: Usuario) -> Usuario | None:
+    jefe = emp.jefe if emp.jefe and emp.jefe.activo and emp.jefe_id != emp.id else None
+    if jefe is None:  # sin jefe directo: el primer jefe activo de su área o grupo de planta
+        from ..services import jefes_de_grupo
+        jefe = next((j for i in jefes_de_grupo(db, emp) if (j := db.get(Usuario, i)) and j.activo), None)
+    return jefe
+
+
+def aprobadores_retardo(db: Session, emp: Usuario) -> list[tuple[Usuario, str]]:
+    """Quién puede autorizar el ingreso por retardo si no está su jefe directo: los jefes de su sede (jefes de alguien,
+    de grupo o de área) y GH. Primero su jefe directo, luego los demás jefes y al final GH."""
+    from ..models import AreaGrupoJefe, GrupoJefe, SubgrupoJefe
+    ids = set(db.scalars(select(Usuario.jefe_id).where(Usuario.activo.is_(True), Usuario.jefe_id.is_not(None),
+                                                     Usuario.sede_id == emp.sede_id)))
+    for t in (GrupoJefe, SubgrupoJefe, AreaGrupoJefe):
+        ids |= set(db.scalars(select(t.usuario_id)))
+    directo = _jefe_directo(db, emp)
+    gh = [u for u in gh_de_sede(db, emp.sede_id) if u.id != emp.id]
+    jefes = [u for u in db.scalars(select(Usuario).where(Usuario.id.in_(ids or {-1}), Usuario.activo.is_(True),
+                                                         Usuario.sede_id == emp.sede_id).order_by(Usuario.nombre))
+             if u.id != emp.id and (directo is None or u.id != directo.id) and u not in gh
+             and u.rol not in ROLES_SIN_VACACIONES]
+    salida = [(directo, "Jefe directo")] if directo else []
+    return salida + [(u, "Jefe") for u in jefes] + [(u, "GH") for u in gh if not directo or u.id != directo.id]
+
+
+def _aprobador_elegido(db: Session, emp: Usuario, aprobador_id: int) -> tuple[Usuario, bool]:
+    for u, etiqueta in aprobadores_retardo(db, emp):
+        if u.id == aprobador_id:
+            return u, etiqueta == "GH"
+    raise HTTPException(422, "Esa persona no puede autorizar el ingreso de este empleado.")
 
 
 def _correo_de(u: Usuario | None) -> str | None:
@@ -326,12 +364,12 @@ def registrar_retardo(data: RetardoIn, tareas: BackgroundTasks, db: Session = De
         Permiso.estado.in_(ESTADOS_ACTIVOS)).limit(1))
     if duplicado:
         raise HTTPException(409, f"{emp.nombre} ya tiene un permiso de llegada tarde hoy.")
-    jefe = emp.jefe if emp.jefe and emp.jefe.activo and emp.jefe_id != emp.id else None
-    if jefe is None:  # sin jefe directo: el primer jefe activo de su área o grupo de planta
-        from ..services import jefes_de_grupo
-        jefe = next((j for i in jefes_de_grupo(db, emp) if (j := db.get(Usuario, i)) and j.activo), None)
-    a_gh = data.enviar_gh or jefe is None
-    aprobador = _gh_aprobador(db, emp) if a_gh else jefe
+    if data.aprobador_id:
+        aprobador, a_gh = _aprobador_elegido(db, emp, data.aprobador_id)
+    else:
+        jefe = _jefe_directo(db, emp)
+        a_gh = data.enviar_gh or jefe is None
+        aprobador = _gh_aprobador(db, emp) if a_gh else jefe
     motivo = (data.motivo or "").strip()
     texto = (f"Acceso a planta por retardo (llegó {data.hora_llegada:%H:%M}, entrada {entrada:%H:%M}). "
              f"Registrado en caseta por {user.nombre}." + (f" Motivo: {motivo}" if motivo else ""))
@@ -476,6 +514,47 @@ def cancelar_salida_tarde(sid: int, db: Session = Depends(get_db), user: Usuario
     auditar(db, "salida_tarde_cancelada", usuario_id=s.usuario_id, actor_id=user.id, detalle=f"salida tarde {s.id}")
     db.commit()
     return _fila_salida(s)
+
+
+@router.get("/aprobadores")
+def aprobadores(usuario_id: int, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """A quién se le puede pedir el ingreso por retardo de esta persona (si no está su jefe directo)."""
+    emp = db.get(Usuario, usuario_id)
+    if not emp or emp.sede_id not in _sedes(db, user):
+        raise HTTPException(404, "Empleado no encontrado en tu sede.")
+    return [{"id": u.id, "nombre": u.nombre, "puesto": u.puesto, "etiqueta": e, "con_correo": bool(_correo_de(u))}
+            for u, e in aprobadores_retardo(db, emp)]
+
+
+@router.post("/retardos/{pid}/aprobador")
+def cambiar_aprobador(pid: int, data: AprobadorIn, tareas: BackgroundTasks, db: Session = Depends(get_db),
+                      user: Usuario = Depends(require_caseta)):
+    """No está su jefe directo: caseta pide el ingreso a otra persona. Se le avisa (correo y Teams) y la tarjeta de
+    Teams anterior deja de servir."""
+    from ..aprobacion_flujo import _tipo_de, canal_activo
+    from ..models import SolicitudAprobacion
+    import secrets
+    p = db.get(Permiso, pid)
+    if not p or p.registrado_por_id is None or p.usuario.sede_id not in _sedes(db, user):
+        raise HTTPException(404, "Retardo no encontrado")
+    if p.estado != SOLICITADO:
+        raise HTTPException(400, "Solo se cambia el aprobador de un ingreso que sigue esperando autorización.")
+    nuevo, _ = _aprobador_elegido(db, p.usuario, data.aprobador_id)
+    if nuevo.id == p.aprobador_id:
+        return _fila(db, p)
+    anterior = p.aprobador.nombre if p.aprobador else "GH"
+    p.aprobador = nuevo
+    tipo = _tipo_de(p)
+    s = db.scalar(select(SolicitudAprobacion).where(SolicitudAprobacion.tipo == tipo, SolicitudAprobacion.registro_id == p.id))
+    if s is not None and canal_activo(db, p.usuario.sede_id, tipo):
+        s.token, s.estado, s.intentos = secrets.token_urlsafe(24), "pendiente", 0
+        s.error = s.decision_nota = s.enviado = s.resuelto = None
+        db.info["aprobacion_cola"] = True
+    auditar(db, "retardo_aprobador_cambiado", usuario_id=p.usuario_id, actor_id=user.id,
+            detalle=f"permiso {p.id} · de {anterior} a {nuevo.nombre}")
+    db.commit()
+    tareas.add_task(notificar_retardo, p.id)
+    return _fila(db, p)
 
 
 @router.post("/retardos/{pid}/cancelar")
