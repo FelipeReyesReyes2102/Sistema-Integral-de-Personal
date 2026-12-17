@@ -243,25 +243,14 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
   const elegir = (e) => { setPersona(e); setQ(''); setLista([]); setError('') }
   return (
     <div className="card accesos-empleados">
-      <div className={`segmentado acc-modo ${tipo}`} role="radiogroup" aria-label="Qué se registra">
-        <button type="button" role="radio" aria-checked={tipo === 'entrada'} className={tipo === 'entrada' ? 'activo' : ''}
-          onClick={() => onTipo('entrada')}><ArrowDownLeft size={16} /> Ingreso</button>
-        <button type="button" role="radio" aria-checked={tipo === 'salida'} className={tipo === 'salida' ? 'activo' : ''}
-          onClick={() => onTipo('salida')}><ArrowUpRight size={16} /> Salida</button>
-      </div>
       <div className={`acc-fila${qr && fijo ? ' con-escaner' : ''}`}>
         {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
         <div className="acc-controles">
-          {qr && (
-            <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
-              title={fijo ? 'Ocultar el cuadro del escáner' : 'Dejar el escáner fijo en pantalla'}>
-              {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Mostrar escáner'}
-            </button>
-          )}
-          <div className="acc-ayuda">
-            {tipo === 'entrada'
-              ? <>{qr ? 'Al leer el QR el ingreso se registra solo; si llegó tarde se pide a su jefe.' : 'Busca a la persona para registrar su ingreso.'}</>
-              : <>{qr ? 'Al leer el QR se revisa si su salida procede y se confirma.' : 'Busca a la persona para registrar su salida.'}</>}
+          <div className={`segmentado acc-modo ${tipo}`} role="radiogroup" aria-label="Qué se registra">
+            <button type="button" role="radio" aria-checked={tipo === 'entrada'} className={tipo === 'entrada' ? 'activo' : ''}
+              onClick={() => onTipo('entrada')}><ArrowDownLeft size={16} /> Ingreso</button>
+            <button type="button" role="radio" aria-checked={tipo === 'salida'} className={tipo === 'salida' ? 'activo' : ''}
+              onClick={() => onTipo('salida')}><ArrowUpRight size={16} /> Salida</button>
           </div>
           {tipo === 'entrada' && (
             <label className={`acc-check${general ? ' general' : ''}`} title="Quien llegue tarde entra sin retardo y sin solicitud al jefe (solo hoy)">
@@ -270,6 +259,12 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
               <CloudRain size={16} />
               <span><b>Llegada tarde por motivo general</b>{general && <small>{general}</small>}</span>
             </label>
+          )}
+          {qr && (
+            <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
+              title={fijo ? 'Ocultar el cuadro del escáner' : 'Dejar el escáner fijo en pantalla'}>
+              {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Mostrar escáner'}
+            </button>
           )}
         </div>
       </div>

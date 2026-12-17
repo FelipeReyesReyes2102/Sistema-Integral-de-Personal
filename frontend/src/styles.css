@@ -3922,3 +3922,9 @@ html.pantalla-fija .acc-fila .escaner-fijo { width: clamp(110px, 36vw, 170px); m
 html.pantalla-fija .acc-modo { margin-bottom: 8px; }
 html.pantalla-fija .acc-modo button { padding: 7px 10px; }
 .acc-fila .escaner-fijo { align-self: flex-start; aspect-ratio: 1; height: auto; }
+/* Selector Ingreso / Salida junto al escáner */
+.acc-controles .acc-modo { margin: 0; }
+.acc-controles .acc-modo button { padding: 8px 4px; font-size: 14px; gap: 4px; min-width: 0; }
+.acc-controles .ojo-escaner { margin-top: auto; align-self: stretch; justify-content: center; }
+html.pantalla-fija .acc-controles .acc-modo button { padding: 7px 4px; }
+@media (max-width: 379px) { .acc-controles .acc-modo button svg { display: none; } .acc-controles .acc-modo button { font-size: 13.5px; } }
