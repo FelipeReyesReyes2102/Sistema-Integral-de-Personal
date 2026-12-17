@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-from .. import cancelaciones, correo, flujos, horarios, lotes, reglas, tipos_permiso
+from .. import cancelaciones, correo, flujos, horarios, lotes, permutas, reglas, tipos_permiso
 from ..database import get_db
 from ..models import (
     BORRADOR, CANCELADO, ESTADOS_ACTIVOS, PERMISO_CONSULTA_MEDICA, PERMISO_HOME_OFFICE, RECHAZADO, ROL_ADMIN,
@@ -38,7 +38,10 @@ def _out(p: Permiso) -> PermisoOut:
     sede_id = p.usuario.sede_id if p.usuario else None
     o.tipo_nombre = tipos_permiso.nombre(db, sede_id, p.tipo)
     o.por_dias = tipos_permiso.por_dias(db, sede_id, p.tipo)
-    if o.por_dias and p.usuario:
+    if p.tipo == permutas.TIPO and p.usuario:
+        o.permuta = permutas.detalle(db, p)
+        o.dias = sum(1 for x in o.permuta if x["tipo"] == "trabajo")
+    elif o.por_dias and p.usuario:
         fin = p.fecha_fin or p.fecha
         o.dias = len(reglas.dias_laborales(p.fecha, fin, ciclo_de(p.usuario), festivos_de(db, p.usuario, p.fecha, fin)))
     o.aprobado_jefe_nombre = p.aprobado_jefe.nombre if p.aprobado_jefe else None
@@ -110,6 +113,8 @@ def _tipo_habilitado(db: Session, empleado: Usuario, tipo: str):
 
 
 def _preparar(db: Session, data: PermisoIn, empleado: Usuario, actor: Usuario, excluir_id: int | None = None) -> dict:
+    if data.tipo == permutas.TIPO:
+        raise HTTPException(422, "La permuta de día se pide desde su propio formulario (Permuta).")
     cfg = _tipo_habilitado(db, empleado, data.tipo)
     if cfg.modalidad == "dias":
         return {**_por_dias(db, data, empleado, actor, excluir_id, cfg), "cfg": cfg}
@@ -389,6 +394,8 @@ def validar(pid: int, tareas: BackgroundTasks, data: ValidarPermisoIn | None = N
         p.tipo_nomina = data.tipo_nomina
     if p.registrado_por_id and not p.tipo_nomina:
         raise HTTPException(422, "Indica cómo se considera el tiempo del retardo en nómina para validarlo.")
+    if p.tipo == permutas.TIPO and data and data.vencimiento:
+        permutas.poner_vencimiento(db, p, data.vencimiento)
     antes = lotes.punto(p)
     final = aprobar(p, user)
     if data and data.observaciones:

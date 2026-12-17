@@ -142,7 +142,18 @@ def ciclo_semanas_sede(sede, respaldo: str | None = None) -> reglas.Ciclo:
 
 
 def ciclo_de(usuario: Usuario) -> reglas.Ciclo:
-    """Según su turno: fijo, sus días (p. ej. lunes a viernes); variable, el ciclo de su grupo en Rol de turnos."""
+    """Según su turno: fijo, sus días (p. ej. lunes a viernes); variable, el ciclo de su grupo en Rol de turnos.
+    Las permutas validadas mandan: el día que trabaja por permuta es laborable y el que descansa, de descanso."""
+    ciclo = _ciclo_turno(usuario)
+    db = object_session(usuario)
+    if db is not None and usuario.id is not None:
+        from . import permutas
+        if (cambios := permutas.cambios_de(db, usuario.id)):
+            ciclo = replace(ciclo, cambios={**ciclo.cambios, **cambios})
+    return ciclo
+
+
+def _ciclo_turno(usuario: Usuario) -> reglas.Ciclo:
     g = usuario.grupo
     if jornada_de(usuario).usa_ciclo_grupo and g is not None:
         return ciclo_grupo(g, usuario.sede, usuario.subgrupo_id)
@@ -374,6 +385,8 @@ def requiere_gh(registro) -> bool:
     """¿La sede del empleado pide que GH valide después del jefe? Las excepciones (adelanto, periodo corto) siempre."""
     if getattr(registro, "desviacion", None):
         return True
+    if isinstance(registro, Permiso) and registro.tipo == "permuta":  # permuta de día: siempre su jefe y luego GH
+        return True
     sede = registro.usuario.sede if registro.usuario is not None else None
     if sede is None:
         return False
@@ -388,6 +401,10 @@ def aprobar(registro, actor: Usuario, canal: str = "sip", comentario: str | None
         from . import flujos
         return flujos.aprobar(registro, actor, canal, comentario)
     gh_sede = puede(actor, "aprobaciones.sede")  # aprueba como GH (Configuración → Tipos de usuario)
+    # Permuta de día: primero su jefe y después GH (si su jefe es de GH, basta él; un super administrador puede cubrir)
+    if (isinstance(registro, Permiso) and registro.tipo == "permuta" and not registro.aprobado_jefe_id
+            and registro.aprobador_id and actor.id != registro.aprobador_id and actor.rol != ROL_SUPERADMIN):
+        raise HTTPException(400, "Es una permuta: primero la aprueba su jefe y después GH.")
     if requiere_gh(registro) and not gh_sede and not getattr(registro, "desviacion", None):
         if registro.aprobado_jefe_id:
             raise HTTPException(400, "Ya la aprobaste; falta la validación de GH.")

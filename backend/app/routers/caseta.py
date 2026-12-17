@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..tipos_permiso import SALIDA_EQUIPO
+from ..tipos_permiso import PERMUTA, SALIDA_EQUIPO
 from .. import asistencia, correo, horarios, reglas, tipos_permiso
 from ..busqueda import buscar_usuarios
 from ..database import SessionLocal, get_db
@@ -114,7 +114,7 @@ def hoy(fecha: date | None = None, db: Session = Depends(get_db), user: Usuario 
     """Permisos validados del día en la sede: por horas (con su horario) y por días (fuera de planta todo el día)."""
     dia = fecha or ahora_en(user.sede).date()
     usuarios = select(Usuario.id).where(Usuario.sede_id.in_([x for x in _sedes(db, user) if x is not None] or [-1]))
-    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo != SALIDA_EQUIPO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= dia,
+    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo.not_in((SALIDA_EQUIPO, PERMUTA)), Permiso.usuario_id.in_(usuarios), Permiso.fecha <= dia,
                               func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= dia)
     filas = []
     for p in db.scalars(q):
@@ -145,7 +145,7 @@ def permisos_proximos(db: Session, user: Usuario) -> list[tuple[date, Permiso]]:
     ahora_local = ahora_en(user.sede).replace(tzinfo=None, second=0, microsecond=0)
     hoy, limite = ahora_local.date(), ahora_local + VENTANA_PROXIMOS
     usuarios = select(Usuario.id).where(Usuario.sede_id.in_([x for x in _sedes(db, user) if x is not None] or [-1]))
-    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo != SALIDA_EQUIPO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= limite.date(),
+    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo.not_in((SALIDA_EQUIPO, PERMUTA)), Permiso.usuario_id.in_(usuarios), Permiso.fecha <= limite.date(),
                               func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= hoy)
     res = []
     for p in db.scalars(q):
@@ -178,7 +178,7 @@ def mes(anio: int, mes: int, db: Session = Depends(get_db), user: Usuario = Depe
         raise HTTPException(422, "Mes no válido")
     desde, hasta = date(anio, mes, 1), date(anio, mes, monthrange(anio, mes)[1])
     usuarios = select(Usuario.id).where(Usuario.sede_id.in_([x for x in _sedes(db, user) if x is not None] or [-1]))
-    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo != SALIDA_EQUIPO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= hasta,
+    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo.not_in((SALIDA_EQUIPO, PERMUTA)), Permiso.usuario_id.in_(usuarios), Permiso.fecha <= hasta,
                               func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= desde)
     por_dia: dict[date, list[dict]] = {}
     for p in db.scalars(q):
@@ -218,7 +218,7 @@ def empleados(q: str | None = None, con_permisos: bool = False, limite: int = 30
                 "salida_hoy": h["salida"].strftime("%H:%M") if h else None,
                 "jefe_nombre": u.jefe.nombre if u.jefe else (", ".join(nombres_jefes_de_grupo(db, u)) or None)}
         if con_permisos:
-            q_p = select(Permiso).where(Permiso.usuario_id == u.id, Permiso.estado.in_((SOLICITADO, VALIDADO)),
+            q_p = select(Permiso).where(Permiso.usuario_id == u.id, Permiso.estado.in_((SOLICITADO, VALIDADO)), Permiso.tipo != PERMUTA,
                                         Permiso.fecha <= dia, func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= dia)
             fila["permisos_hoy"] = [_fila(db, p) for p in db.scalars(q_p.order_by(Permiso.hora_inicio))]
         res.append(fila)

@@ -110,7 +110,12 @@ def contenido(tipo: str, reg) -> dict:
         nombre_tipo = _tp.nombre(object_session(reg), u.sede_id, reg.tipo)
         ho = _tp.por_dias(object_session(reg), u.sede_id, reg.tipo)
         lineas = [f"**Empleado:** {u.nombre}", f"**Tipo:** {nombre_tipo}"]
-        if ho:
+        if reg.tipo == "permuta":
+            from . import permutas
+            lineas += [f"- {t}" for t in permutas.texto(object_session(reg), reg)]
+            lineas.append("Los días que van a su saldo vencen a los "
+                          f"{permutas.VENCE_DEFECTO} días; su jefe puede cambiar el vencimiento en SIP-O.")
+        elif ho:
             lineas.append(f"**Del** {_f(reg.fecha)} **al** {_f(reg.fecha_fin or reg.fecha)}")
         else:
             lineas.append(f"**Fecha:** {_f(reg.fecha)} de {reg.hora_inicio:%H:%M} a {reg.hora_fin:%H:%M} ({reg.horas:g} h)")

@@ -80,7 +80,7 @@ export default function PermisoModal({ tipoInicial = '', fechaInicial, fechaFinI
   const horas = horasEntre(form.hora_inicio, form.hora_fin)
   const requiereJefe = !esAdmin(usuario)
   const lista = tiposSede
-    ? tiposSede.map((t) => [t.clave, t.nombre])
+    ? tiposSede.filter((t) => t.clave !== 'permuta').map((t) => [t.clave, t.nombre])  // la permuta tiene su formulario
     : Object.entries(TIPOS_PERMISO_SOLICITABLES)
   if (permiso && !lista.some(([k]) => k === permiso.tipo)) lista.push([permiso.tipo, permiso.tipo_nombre || permiso.tipo])
   const cfg = tiposSede?.find((t) => t.clave === form.tipo)

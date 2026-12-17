@@ -1177,6 +1177,28 @@ class PasoSolicitud(Base):
     decidido_por: Mapped[Usuario | None] = relationship(foreign_keys=[decidido_por_id])
 
 
+class PermutaDia(Base):
+    """Permuta de día (1 a 1): la persona trabaja un día que no le toca (`fecha_trabajo`, nunca festivo) con el horario de
+    su turno para ese día de la semana y, a cambio, descansa un día laborable (`fecha_descanso`).
+
+    El descanso se elige en la misma solicitud o después, desde su saldo de permuta (antes de `vencimiento`, que pone
+    el jefe al aprobar). `permiso_id` es la solicitud en la que pidió trabajar ese día y `descanso_permiso_id` la
+    solicitud en la que eligió el descanso (la misma u otra). Lo autorizan su jefe y luego GH."""
+    __tablename__ = "permuta_dias"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    permiso_id: Mapped[int] = mapped_column(ForeignKey("permisos.id", ondelete="CASCADE"), index=True)
+    fecha_trabajo: Mapped[date] = mapped_column(Date, index=True)
+    fecha_descanso: Mapped[date | None] = mapped_column(Date, index=True)
+    descanso_permiso_id: Mapped[int | None] = mapped_column(ForeignKey("permisos.id", ondelete="SET NULL"), index=True)
+    vencimiento: Mapped[date | None] = mapped_column(Date)
+    creado: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    permiso: Mapped["Permiso"] = relationship(foreign_keys=[permiso_id])
+    descanso_permiso: Mapped["Permiso | None"] = relationship(foreign_keys=[descanso_permiso_id])
+
+
 class MovimientoCaseta(Base):
     """Entradas y salidas registradas en caseta escaneando el QR del empleado o el código de barras de un equipo.
 

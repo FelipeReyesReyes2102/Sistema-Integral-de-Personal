@@ -5,6 +5,7 @@ import { api } from '../api'
 import Avatar from './Avatar'
 import IconoCategoria from './IconoCategoria'
 import Modal from './Modal'
+import { DiasPermuta } from './PermutaModal'
 import {
   CATEGORIAS, ESTADOS, ESTADOS_INCAPACIDAD, PERMISO_CAPA, TIPOS_INCAPACIDAD, TIPOS_NOMINA, fmtFecha, nombreTipo, hhmm, num,
 } from '../utils'
@@ -40,6 +41,15 @@ export function normalizar(clase, s) {
     const eq = s.tipo === 'salida_de_equipo'  // se pide como permiso, pero va aparte
     const cat = ho ? 'home_office' : eq ? 'salida_equipo' : s.tipo === 'consulta_medica' ? 'consulta_medica' : CATEGORIAS[s.tipo] ? s.tipo : 'otro_permiso'
     const lote = s.dias_lote || (s.lote_fechas?.length > 1 ? s.lote_fechas : null)
+    if (s.tipo === 'permuta') {
+      const trab = (s.permuta || []).filter((x) => x.tipo === 'trabajo').length
+      const desc = (s.permuta || []).filter((x) => x.tipo === 'saldo' || x.descanso).length
+      return {
+        ...base, grupo: 'permisos', cat: 'otro_permiso', color: PERMISO_CAPA.color, etiqueta: nombreTipo(s), sub: 'Permuta de día',
+        desde: s.fecha, hasta: s.fecha_fin || s.fecha, comentario: s.motivo, permuta: s.permuta || [],
+        duracion: trab ? `${plural(trab, 'día')} a trabajar` : plural(desc, 'día'), duracionSub: trab ? `${desc} con descanso elegido` : 'con su saldo',
+      }
+    }
     return {
       ...base, grupo: ho ? 'home_office' : eq ? 'salida_equipo' : 'permisos', cat,
       color: ho ? CATEGORIAS.home_office.color : eq ? CATEGORIAS.salida_equipo.color : PERMISO_CAPA.color,
@@ -212,6 +222,7 @@ export default function DetalleSolicitud({ it, admin = false, onClose, pie = nul
         <dl className="apr-datos">
           {datos.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || <span className="apr-sin">—</span>}</dd></div>)}
         </dl>
+        {it.permuta?.length > 0 && <div className="apr-texto"><dt>Días de la permuta</dt><dd><DiasPermuta dias={it.permuta} /></dd></div>}
         <div className="apr-texto"><dt>Comentario</dt><dd>{it.comentario || <span className="muted">Sin comentario</span>}</dd></div>
         {notas.map(([k, v]) => (
           <div key={k} className={`apr-texto ${k === 'Motivo del rechazo' ? 'rechazo' : ''}`}><dt>{k}</dt><dd>{v}</dd></div>

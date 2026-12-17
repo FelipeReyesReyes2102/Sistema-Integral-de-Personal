@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlarmClock, ArrowRight, CalendarDays, ChevronDown, ChevronUp, CircleCheck, Clock, DoorOpen, Factory, FileText, Info, Laptop, Plus, Save, Send, TreePalm, TriangleAlert, UserCheck, X, Zap } from 'lucide-react'
+import { AlarmClock, ArrowLeftRight, ArrowRight, CalendarDays, ChevronDown, ChevronUp, CircleCheck, Clock, DoorOpen, Factory, FileText, Info, Laptop, Plus, Save, Send, TreePalm, TriangleAlert, UserCheck, X, Zap } from 'lucide-react'
 import { api } from '../api'
 import { DESVIACIONES, TIPOS_NOMINA, cantSaldo, enHoras, esAdmin, fmtFecha, hhmm, horasEntre, hoyISO, num, parseISO } from '../utils'
 import FirmaPad from './FirmaPad'
@@ -23,7 +23,7 @@ const PERMISOS_PANEL = [
 export default function PanelSolicitud({
   seleccion, onSeleccion, calc,
   periodos, periodoId, onPeriodo, hayGeneral, diasGeneral, maxDias, fechaMax, colorDe, periodoBloque,
-  homeOffice = true, permisos = true, onEquipo,
+  homeOffice = true, permisos = true, onEquipo, onPermuta = null,
   onVacaciones, onHomeOffice, onPermiso, onCerrar, info = null, formAbierto = true, onFormAbierto,
   empleado, usuarioId, onEnviado, noLaborable, diaInfo, bloqueo = null, tiposPermiso = null,
 }) {
@@ -32,6 +32,7 @@ export default function PanelSolicitud({
     puedeVac && { k: 'vacaciones', label: 'Vacaciones', Icono: TreePalm },
     homeOffice && { k: 'home_office', label: 'Home office', Icono: Laptop },
     permisos && { k: 'permiso', label: 'Permiso', Icono: FileText },
+    onPermuta && { k: 'permuta', label: 'Permuta', Icono: ArrowLeftRight },
   ].filter(Boolean)
   // Tipos de permiso que se pueden pedir desde aquí (los que tenga la sede de estos tres)
   const opcionesPermiso = PERMISOS_PANEL
@@ -161,13 +162,15 @@ export default function PanelSolicitud({
   } else if (tipo === 'home_office') {
     if (!inicio) etiqueta = 'Abrir solicitud de home office'
     else if (!fin) { deshabilitado = true; etiqueta = 'Elige el último día' }
-  } else if (!inicio) { deshabilitado = true; etiqueta = 'Elige el día en el calendario' }
+  } else if (tipo === 'permuta') etiqueta = 'Elegir días de la permuta'
+  else if (!inicio) { deshabilitado = true; etiqueta = 'Elige el día en el calendario' }
   else if (!permisoTipo) { deshabilitado = true; etiqueta = 'Elige el tipo de permiso' }
   else if (pideHora && !permisoHora) { deshabilitado = true; etiqueta = permisoTipo === 'llegada_tarde' ? 'Indica a qué hora llegas' : 'Indica a qué hora sales' }
 
   function continuar() {
     if (esVac) onVacaciones(comentario)
     else if (tipo === 'home_office') onHomeOffice(comentario)
+    else if (tipo === 'permuta') onPermuta()
     else onPermiso(comentario, permisoTipo, pideHora ? permisoHora : null)
   }
 
@@ -362,7 +365,7 @@ export default function PanelSolicitud({
           </>
         )}
 
-        {!esPermiso && (<fieldset {...paso('fechas')}>
+        {!esPermiso && tipo !== 'permuta' && (<fieldset {...paso('fechas')}>
         <div className="ns-campo">
           <div className="ns-campo-cab">
             <label>2. Fechas</label>
@@ -414,7 +417,13 @@ export default function PanelSolicitud({
         </div>
         </fieldset>)}
 
-        <fieldset {...paso('texto')}>
+        {tipo === 'permuta' && (
+          <div className="ns-campo">
+            <div className="ns-aviso"><ArrowLeftRight size={13} /> Trabaja un día que no te toca (con el horario de tu turno
+              de ese día) y descansa otro laborable, o mándalo a tu saldo de permuta. Sin festivos. La aprueban tu jefe y luego GH.</div>
+          </div>
+        )}
+        {tipo !== 'permuta' && <fieldset {...paso('texto')}>
         <div className="ns-campo">
           <label htmlFor="ns-comentario">
             {esHO ? <>3. Actividades a realizar <i className="ns-req">*</i></> : esPermiso ? <>{pideNomina ? 5 : pideHora ? 4 : 3}. Motivo <i className="ns-req">*</i></> : <>3. Comentario <span className="muted">(opcional)</span></>}
@@ -423,7 +432,7 @@ export default function PanelSolicitud({
             placeholder={esVac ? 'Ej. viaje familiar; mis pendientes quedan cubiertos.'
               : esHO ? 'Ej. revisión de reportes y atención de tickets.' : 'Motivo del permiso'} />
         </div>
-        </fieldset>
+        </fieldset>}
 
         </div>
         <div className="ns-col ns-col-der">

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import asistencia, reglas
+from .. import asistencia, permutas, reglas
 from .. import tipos_permiso
 from ..database import get_db
 from ..models import (
@@ -56,7 +56,21 @@ def _permisos_por_dia(db: Session, u: Usuario, desde: date, hasta: date) -> list
         base = {"tipo": p.tipo, "estado": p.estado, "id": p.id, "tipo_nombre": tipos_permiso.nombre(db, u.sede_id, p.tipo),
                 "cat": tipos_permiso.categoria(p.tipo),
                 "hora_inicio": p.hora_inicio.strftime("%H:%M"), "hora_fin": p.hora_fin.strftime("%H:%M")}
-        if tipos_permiso.por_dias(db, u.sede_id, p.tipo):
+        if p.tipo == permutas.TIPO:  # permuta: el día que trabaja y el que descansa (no el rango)
+            for x in permutas.detalle(db, p):
+                d = x["fecha"]
+                if not (d and desde <= d <= hasta):
+                    continue
+                if x["tipo"] == "trabajo":
+                    res.append({**base, "fecha": d.isoformat(), "permuta": "trabajo",
+                                "tipo_nombre": f"Permuta · trabaja {x['horario'] or ''}".strip()})
+                    if x["descanso"] and desde <= x["descanso"] <= hasta:
+                        res.append({**base, "fecha": x["descanso"].isoformat(), "permuta": "descanso",
+                                    "tipo_nombre": f"Permuta · descansa (trabaja el {d:%d/%m})"})
+                else:
+                    res.append({**base, "fecha": d.isoformat(), "permuta": "descanso",
+                                "tipo_nombre": f"Permuta · descansa (saldo del {x['trabajado']:%d/%m})"})
+        elif tipos_permiso.por_dias(db, u.sede_id, p.tipo):
             for d in reglas.dias_laborales(max(p.fecha, desde), min(p.fecha_fin or p.fecha, hasta), ciclo, fest):
                 res.append({**base, "fecha": d.isoformat()})
         elif desde <= p.fecha <= hasta:

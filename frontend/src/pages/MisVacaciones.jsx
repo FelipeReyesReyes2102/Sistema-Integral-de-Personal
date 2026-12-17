@@ -6,6 +6,7 @@ import { useAuth } from '../auth'
 import VistaGeneral from '../components/VistaGeneral'
 import Modal from '../components/Modal'
 import PermisoModal from '../components/PermisoModal'
+import PermutaModal from '../components/PermutaModal'
 import VacacionesModal from '../components/VacacionesModal'
 import { colorTurno } from '../components/RolTurnos'
 import YearCalendar from '../components/YearCalendar'
@@ -579,6 +580,7 @@ export default function MisVacaciones({ usuarioId }) {
               onPermiso={(comentario, tipoP, hora) => setModal({ tipo: 'perm', tipoPermiso: tipoP, motivo: comentario, fechaFija: true, hora,
                 fechaInicial: seleccion?.inicio, fechaFinInicial: seleccion?.inicio })}
               tiposPermiso={tiposSede}
+              onPermuta={tiposSede?.some((t) => t.clave === 'permuta') ? () => setModal({ tipo: 'permuta', fechaInicial: seleccion?.inicio }) : null}
               onEquipo={usuarioId || !SALIDAS_EQUIPO ? null : () => setModal({ tipo: 'equipo', inicial: seleccion ? { fecha_inicio: seleccion.inicio, fecha_fin: seleccion.fin || seleccion.inicio } : null })} />
           </div>
         )}
@@ -603,6 +605,10 @@ export default function MisVacaciones({ usuarioId }) {
           tipos={tiposSede} motivoInicial={modal.motivo || ''}
           fechaFinInicial={modal.fechaFinInicial}
           onClose={() => setModal(null)} onSaved={refrescar} />
+      )}
+      {modal?.tipo === 'permuta' && (
+        <PermutaModal usuario={empleado} fechaInicial={modal.fechaInicial} onClose={() => setModal(null)}
+          onSaved={() => { setPanelAbierto(false); setFormAbierto(false); refrescar() }} />
       )}
       {modal?.tipo === 'ver' && <Detalle item={modal.item} onClose={() => setModal(null)} />}
       {modal?.tipo === 'equipo' && (

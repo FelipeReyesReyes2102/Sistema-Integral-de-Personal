@@ -34,7 +34,7 @@ def _habil(d):
 def test_tipo_por_dias_con_limite_anual():
     adm = login("admin@empresa.com", "Admin123")
     base = adm.get("/api/tipos-permiso").json()
-    assert {t["clave"] for t in base if t["base"]} == {"llegada_tarde", "salida_temprana", "salida_intermedia", "home_office"}
+    assert {t["clave"] for t in base if t["base"]} == {"llegada_tarde", "salida_temprana", "salida_intermedia", "home_office", "permuta"}
     r = adm.post("/api/tipos-permiso", json={"nombre": "Día de cumpleaños", "modalidad": "dias", "pide_nomina": False,
                                              "limite_cantidad": 1, "limite_unidad": "dias", "limite_periodo": "anio",
                                              "max_dias_solicitud": 1})

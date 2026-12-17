@@ -660,6 +660,7 @@ class PermisoOut(ORM):
     paso_actual: str | None = None
     lote: int | None = None
     lote_fechas: list[date] = []  # días del lote (solo en el principal)
+    permuta: list[dict] = []      # permuta de día: días a trabajar y a descansar (ver permutas.detalle)
     cancelacion_solicitada: datetime | None = None   # pidió cancelar una solicitud ya aprobada
     cancelacion_aprobador_id: int | None = None
     cancelacion_aprobador_nombre: str | None = None
@@ -670,6 +671,8 @@ class ValidarPermisoIn(BaseModel):
     observaciones: str | None = None
     # Retardos registrados en caseta: el jefe indica cómo se considera el tiempo en nómina al validar
     tipo_nomina: Literal["con_goce", "sin_goce", "reposicion"] | None = None
+    # Permuta de día: hasta cuándo puede descansar los días que van a su saldo (lo pone su jefe)
+    vencimiento: date | None = None
 
 
 

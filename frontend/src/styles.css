@@ -3866,3 +3866,26 @@ html.pantalla-fija .motivo-general select, html.pantalla-fija .motivo-general in
 .pill.aprobador-directo { background: #e8f1fd; color: #0d3c78; }
 .pill.aprobador-jefe { background: #eceff4; color: #374151; }
 .pill.aprobador-gh { background: #f3e8ff; color: #6b21a8; }
+
+/* Permuta de día */
+.permuta-modal .pm-intro { font-size: 13px; margin-top: 0; }
+.pm-seccion { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+.pm-seccion h4, .pm-resumen-tit { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 14px; }
+.pm-fila { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.pm-fila label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; flex: 1 1 200px; min-width: 0; }
+.pm-fila select { width: 100%; }
+.pm-flecha { color: #00897b; flex: none; margin-bottom: 8px; }
+.pm-saldo-cifras { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; margin-bottom: 8px; }
+.pm-saldo-cifras .neg { color: #b23c17; }
+.permuta-lista { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.permuta-lista li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 13px;
+  background: rgba(0, 137, 123, .07); border-radius: 8px; padding: 6px 10px; }
+.permuta-lista li > span { display: inline-flex; align-items: center; gap: 5px; }
+.permuta-lista .pm-trabajo { color: #00695c; }
+.permuta-lista .pm-descanso { color: #2f6db5; }
+.permuta-lista .pm-saldo { color: #6d4c41; }
+.permuta-lista .pm-flecha { margin: 0; }
+.ns-tipo.t-permuta.activo { --c: #00897b; }
+.pm-saldo-dias { list-style: none; margin: 0 0 8px; padding: 0; font-size: 12.5px; display: grid; gap: 3px; }
+.pm-saldo-dias .pm-est-disponible { color: #00695c; }
+.pm-saldo-dias .pm-est-vencido { color: #b23c17; text-decoration: line-through; }

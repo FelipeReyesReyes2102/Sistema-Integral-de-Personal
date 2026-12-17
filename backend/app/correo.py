@@ -226,7 +226,11 @@ def mensaje_permiso(p: Permiso, evento: str) -> tuple[str, str, str]:
     u = p.usuario
     db = object_session(p)
     tipo = tipos_permiso.nombre(db, u.sede_id, p.tipo)
-    if tipos_permiso.por_dias(db, u.sede_id, p.tipo):
+    if p.tipo == "permuta":
+        from . import permutas
+        cuando = " · ".join(permutas.texto(db, p))
+        horario = "El de su turno para ese día de la semana"
+    elif tipos_permiso.por_dias(db, u.sede_id, p.tipo):
         cuando = f"{p.fecha:%d/%m/%Y} al {(p.fecha_fin or p.fecha):%d/%m/%Y}"
         horario = "Día completo (trabajo remoto)"
     else:

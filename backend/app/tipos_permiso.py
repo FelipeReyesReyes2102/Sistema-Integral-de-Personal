@@ -23,13 +23,19 @@ BASE = [
     ("salida_temprana", "Salida temprana", "horas", True, "#7b1fa2"),
     ("salida_intermedia", "Salida durante la jornada", "horas", True, "#c2185b"),
     ("home_office", "Home office", "dias", False, "#2f6db5"),
+    # Permuta de día: trabaja un día que no le toca y descansa otro (se pide en su propio formulario, ver permutas.py)
+    ("permuta", "Permuta de día", "dias", False, "#00897b"),
 ]
+PERMUTA = "permuta"
+ACTIVOS_DE_INICIO = {PERMUTA}  # tipos base nuevos que nacen activos en cada sede (GH los puede desactivar)
 NOMBRES_BASE = {c: n for c, n, *_ in BASE} | {"consulta_medica": "Consulta médica"}
 OTRO = "otro_permiso"  # categoría del calendario para los tipos agregados por la sede
 SALIDA_EQUIPO = "salida_de_equipo"  # ya no se usa: no se puede pedir ni se ve en la configuración ni en caseta
 
 
 def categoria(clave: str) -> str:
+    if clave == PERMUTA:  # en el calendario va con «otros permisos», con su propio nombre
+        return OTRO
     if clave == SALIDA_EQUIPO:
         return "salida_equipo"
     return clave if clave in NOMBRES_BASE else OTRO
@@ -51,7 +57,7 @@ def de_sede(db: Session, sede_id: int | None, solo_activos: bool = False) -> lis
             if clave in claves:
                 continue
             t = TipoPermisoSede(sede_id=sede_id, clave=clave, nombre=nombre, modalidad=modalidad, pide_nomina=nomina,
-                                color=color, base=True, activo=clave in habilitados, orden=i,
+                                color=color, base=True, activo=clave in habilitados or clave in ACTIVOS_DE_INICIO, orden=i,
                                 max_dias_solicitud=(sede.home_office_max_dias if sede and modalidad == "dias" else None))
             db.add(t)
             filas.append(t)

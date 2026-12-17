@@ -102,7 +102,7 @@ def test_politica_por_sede_y_turnos():
     pa = ana.get("/api/periodos").json()[0]
     assert pa["fecha_vencimiento"] == (date.fromisoformat(pa["fecha_inicio"]) + relativedelta(months=18) - timedelta(days=1)).isoformat()
     assert pa["horas_por_dia"] == 8
-    assert ana.get("/api/politica").json()["tipos_permiso"][-1] == "home_office"
+    assert "home_office" in ana.get("/api/politica").json()["tipos_permiso"]
 
     # Un GH de otra sede no modifica la política de Bogotá (el selector se ignora)
     mx = entrar("admin@empresa.com", "Admin123", sede=bog)

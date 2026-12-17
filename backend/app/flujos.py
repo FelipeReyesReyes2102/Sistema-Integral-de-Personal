@@ -415,7 +415,10 @@ def mensaje_paso(p: Permiso, paso: PasoSolicitud) -> tuple[str, str, str]:
     db = object_session(p)
     u = p.usuario
     tipo = tipos_permiso.nombre(db, u.sede_id, p.tipo)
-    if tipos_permiso.por_dias(db, u.sede_id, p.tipo):
+    if p.tipo == "permuta":
+        from . import permutas
+        cuando = " · ".join(permutas.texto(db, p))
+    elif tipos_permiso.por_dias(db, u.sede_id, p.tipo):
         cuando = f"{p.fecha:%d/%m/%Y} al {(p.fecha_fin or p.fecha):%d/%m/%Y}"
     else:
         cuando = f"{p.fecha:%d/%m/%Y} de {p.hora_inicio:%H:%M} a {p.hora_fin:%H:%M} ({p.horas:g} h)"

@@ -8,6 +8,7 @@ import DetalleSolicitud, { estadoDe as estadoSol, normalizar, rango } from '../c
 import FormatoEquipo from '../components/FormatoEquipo'
 import IconoCategoria from '../components/IconoCategoria'
 import Modal from '../components/Modal'
+import { DiasPermuta } from '../components/PermutaModal'
 import {
   CATEGORIAS, DESVIACIONES, PERMISO_CAPA, TIPOS_INCAPACIDAD, TIPOS_NOMINA, fmtFecha,
   SALIDAS_EQUIPO, esTI, nombreTipo, hhmm, num, vistasDesde, marcarVistas,
@@ -31,6 +32,9 @@ const TIPOS = [
   { k: 'incapacidad', label: 'Incapacidades', cat: 'incapacidad', color: CATEGORIAS.incapacidad.color },
   { k: 'equipo', label: 'Salida de equipo (F-630-03)', cat: 'equipo', color: CATEGORIAS.equipo.color },
 ]
+
+/** Permuta: vencimiento propuesto de los días que van a su saldo (el que ya tenga o el de 90 días). */
+const venceSugerido = (s) => (s.permuta || []).find((x) => x.tipo === 'trabajo' && !x.descanso)?.vencimiento || null
 
 export default function Solicitudes({ modo = 'jefe' }) {
   const admin = modo === 'admin'
@@ -126,7 +130,7 @@ export default function Solicitudes({ modo = 'jefe' }) {
 
   const puedeActuar = (it) => !propio && it.s.estado === 'solicitado' && (admin || !it.s.falta_gh)
   function aprobar(it) {
-    if (it.clase === 'permisos') setValidarPermiso(it.s)
+    if (it.clase === 'permisos') setValidarPermiso(it.s.tipo === 'permuta' ? { ...it.s, vence: venceSugerido(it.s) } : it.s)
     else if (it.clase === 'incapacidades') setValidarInc({ i: it.s, fecha_inicio: it.s.fecha_inicio, fecha_fin: it.s.fecha_fin, comentario: '' })
     else ejecutar(`/${it.clase}/${it.s.id}/validar`)
   }
@@ -431,12 +435,28 @@ export default function Solicitudes({ modo = 'jefe' }) {
             <button className="btn btn-success" disabled={!!validarPermiso.registrado_por_nombre && !validarPermiso.tipo_nomina && !validarPermiso.nomina}
               onClick={() => ejecutar(`/permisos/${validarPermiso.id}/validar`, {
                 observaciones: validarPermiso.obs || null, tipo_nomina: validarPermiso.nomina || null,
+                vencimiento: validarPermiso.vence || null,
               })}>Validar</button>
           </>}>
+          {validarPermiso.tipo === 'permuta' ? (<>
+            <p><b>{validarPermiso.usuario_nombre}</b> · {nombreTipo(validarPermiso)}</p>
+            <DiasPermuta dias={validarPermiso.permuta || []} conVencimiento={false} />
+            <p className="muted" style={{ fontSize: 13 }}>
+              {validarPermiso.falta_gh ? 'Su jefe ya la aprobó; al validarla cambia su calendario.' : 'Después de tu aprobación la valida GH.'}
+            </p>
+            {(validarPermiso.permuta || []).some((x) => x.tipo === 'trabajo' && !x.descanso) && (
+              <label className="campo" style={{ marginBottom: 10 }}>Vencimiento de los días que van a su saldo
+                <input type="date" value={validarPermiso.vence || ''} min={(validarPermiso.permuta || []).reduce((m, x) => (x.tipo === 'trabajo' && x.fecha > m ? x.fecha : m), '')}
+                  onChange={(e) => setValidarPermiso({ ...validarPermiso, vence: e.target.value })} />
+                <small className="muted">Hasta esa fecha puede elegir su día de descanso.</small>
+              </label>
+            )}
+          </>) : (<>
           <p><b>{validarPermiso.usuario_nombre}</b> · {nombreTipo(validarPermiso)} · {validarPermiso.dias_lote
             ? `${validarPermiso.dias_lote.length} días (${validarPermiso.dias_lote.map((f) => fmtFecha(f)).join(', ')})`
             : fmtFecha(validarPermiso.fecha)} {hhmm(validarPermiso.hora_inicio)}-{hhmm(validarPermiso.hora_fin)}</p>
           {validarPermiso.dias_lote && <p className="muted" style={{ marginTop: -6, fontSize: 13 }}>Se validan todos los días juntos.</p>}
+          </>)}
           {validarPermiso.registrado_por_nombre && (
             <div className="alerta warn" style={{ margin: '0 0 10px' }}>
               Retardo registrado en caseta por <b>{validarPermiso.registrado_por_nombre}</b>: el empleado no lo solicitó ni lo firmó.
