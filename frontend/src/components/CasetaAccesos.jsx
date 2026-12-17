@@ -243,6 +243,12 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
   const elegir = (e) => { setPersona(e); setQ(''); setLista([]); setError('') }
   return (
     <div className="card accesos-empleados">
+      <div className={`segmentado acc-modo ${tipo}`} role="radiogroup" aria-label="Qué se registra">
+        <button type="button" role="radio" aria-checked={tipo === 'entrada'} className={tipo === 'entrada' ? 'activo' : ''}
+          onClick={() => onTipo('entrada')}><ArrowDownLeft size={16} /> Ingreso</button>
+        <button type="button" role="radio" aria-checked={tipo === 'salida'} className={tipo === 'salida' ? 'activo' : ''}
+          onClick={() => onTipo('salida')}><ArrowUpRight size={16} /> Salida</button>
+      </div>
       <div className={`acc-fila${qr && fijo ? ' con-escaner' : ''}`}>
         {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
         <div className="acc-controles">
@@ -252,12 +258,11 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
               {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Mostrar escáner'}
             </button>
           )}
-          <label className={`acc-check${tipo === 'salida' ? ' salida' : ''}`}
-            title="Desmarcado registra ingresos; marcado registra salidas">
-            <input type="checkbox" checked={tipo === 'salida'} onChange={(e) => onTipo(e.target.checked ? 'salida' : 'entrada')} />
-            {tipo === 'salida' ? <ArrowUpRight size={16} /> : <ArrowDownLeft size={16} />}
-            <span><b>{tipo === 'salida' ? 'Registrando salidas' : 'Registrando ingresos'}</b><small>{tipo === 'salida' ? 'Desmarca para ingresos' : 'Marca para registrar salidas'}</small></span>
-          </label>
+          <div className="acc-ayuda">
+            {tipo === 'entrada'
+              ? <>{qr ? 'Al leer el QR el ingreso se registra solo; si llegó tarde se pide a su jefe.' : 'Busca a la persona para registrar su ingreso.'}</>
+              : <>{qr ? 'Al leer el QR se revisa si su salida procede y se confirma.' : 'Busca a la persona para registrar su salida.'}</>}
+          </div>
           {tipo === 'entrada' && (
             <label className={`acc-check${general ? ' general' : ''}`} title="Quien llegue tarde entra sin retardo y sin solicitud al jefe (solo hoy)">
               <input type="checkbox" checked={conGeneral}
