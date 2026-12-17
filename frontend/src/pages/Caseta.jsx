@@ -4,6 +4,7 @@ import { api } from '../api'
 import { MODO_CASETA } from '../appCaseta'
 import { CasetaEquipos } from '../components/CasetaEscaneo'
 import CasetaAccesos from '../components/CasetaAccesos'
+import { avisarCambioAccesos } from '../components/EnPlantaCaseta'
 import CasetaSalidaTarde, { minutosDespues } from '../components/CasetaSalidaTarde'
 import Avatar from '../components/Avatar'
 import BuscadorPaciente from '../components/BuscadorPaciente'
@@ -577,6 +578,8 @@ export default function Caseta() {
   const [salidaTarde, setSalidaTarde] = useState(null) // persona que sale después de su horario
   const [lista, setLista] = useState([])
   const [aviso, setAviso] = useState(null)
+  const [aprobados, setAprobados] = useState(() => new Set())   // retardos recién autorizados (animación)
+  const [versionAccesos, setVersionAccesos] = useState(0)
   const previos = useRef({})
 
   // Cada 15 s (en las dos pestañas): el jefe puede responder en SIP-O o en Teams y caseta lo ve casi al momento
@@ -585,6 +588,15 @@ export default function Caseta() {
     if (cambios.length) {
       const c = cambios[0]
       setAviso({ ok: c.estado === 'validado', t: `${c.nombre}: ingreso ${c.estado === 'validado' ? 'AUTORIZADO' : 'DENEGADO'} por ${c.autorizo || 'su jefe'}${c.estado === 'rechazado' && c.motivo_rechazo ? ` (${c.motivo_rechazo})` : ''}.` })
+      const ok = cambios.filter((x) => x.estado === 'validado')
+      try { navigator.vibrate?.(ok.length ? [200, 100, 200, 100, 400] : [400, 150, 400]) } catch { /* sin vibración */ }
+      if (ok.length) {
+        // Autorizado: se registra su ingreso (el servidor ignora el doble registro) y la fila cambia a verde con animación
+        Promise.all(ok.map((x) => api('/caseta/accesos/empleado', { method: 'POST', body: { tipo: 'entrada', usuario_id: x.usuario_id } }).catch(() => null)))
+          .then(() => { setVersionAccesos((v) => v + 1); avisarCambioAccesos() })
+        setAprobados((a) => new Set([...a, ...ok.map((x) => x.id)]))
+        setTimeout(() => setAprobados((a) => { const n = new Set(a); ok.forEach((x) => n.delete(x.id)); return n }), 6000)
+      }
     }
     previos.current = Object.fromEntries(l.map((r) => [r.id, r.estado]))
     setLista(l)
@@ -617,12 +629,13 @@ export default function Caseta() {
         {!MODO_CASETA && <><div className="espacio" /><EnPlantaCaseta /></>}
       </div>
       {aviso && (
-        <div className={`alerta ${aviso.ok ? 'ok' : 'error'} acceso-aviso`} role="alert" onClick={() => setAviso(null)} style={{ marginTop: 0, marginBottom: 12 }}>
+        <div key={aviso.t} className={`alerta ${aviso.ok ? 'ok' : 'error'} acceso-aviso${aviso.ok ? ' recien-aprobado' : ''}`} role="alert" onClick={() => setAviso(null)} style={{ marginTop: 0, marginBottom: 12 }}>
           {aviso.ok ? <CheckCircle2 size={18} /> : <XCircle size={18} />} {aviso.t} <span className="muted">(clic para cerrar)</span>
         </div>
       )}
       <Pendientes lista={lista} onCancelar={cancelar} />
-      {tab === 'accesos' ? <CasetaAccesos qr={qr} onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} />
+      {tab === 'accesos' ? <CasetaAccesos qr={qr} onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} retardos={lista} aprobados={aprobados}
+          versionExterna={versionAccesos} onRetardo={cargar} />
         : tab === 'equipos' ? <>{SALIDAS_EQUIPO && <EquiposHoy />}<CasetaEquipos qr={qr} /></>
         : tab === 'hoy'
         ? <><PermisosAutorizados onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} pendientesIds={lista.filter((r) => ['solicitado', 'validado'].includes(r.estado)).map((r) => r.usuario_id)} /></>

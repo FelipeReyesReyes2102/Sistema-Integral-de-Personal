@@ -3797,3 +3797,37 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", 
 
 /* Organigrama: casilla de la corrida diaria, a la izquierda del pie */
 .org-diario { margin-right: auto; font-size: 13px; }
+
+/* ---------- Caseta: escáner fijo e ingresos de hoy ---------- */
+.escaner-cab { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ojo-escaner.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
+.escaner-fijo { position: relative; width: 100%; max-width: 360px; aspect-ratio: 1; margin: 0 auto 10px; border-radius: 16px; overflow: hidden; background: #000; transition: opacity .2s; }
+.escaner-fijo video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.escaner-fijo.pausado { opacity: .55; }
+.escaner-marco { position: absolute; inset: 14%; border-radius: 14px; pointer-events: none; box-shadow: 0 0 0 999px rgba(0, 0, 0, .28); border: 3px solid rgba(255, 255, 255, .9); overflow: hidden; }
+.escaner-linea { position: absolute; left: 6%; right: 6%; height: 2px; background: #4ade80; box-shadow: 0 0 8px #4ade80; animation: escaner-barrido 1.8s ease-in-out infinite alternate; }
+.escaner-fijo.pausado .escaner-linea { animation-play-state: paused; }
+@keyframes escaner-barrido { from { top: 8%; } to { top: 92%; } }
+.escaner-error { position: absolute; left: 10px; right: 10px; bottom: 10px; background: rgba(198, 40, 40, .92); color: #fff; font-size: 13px; padding: 8px 10px; border-radius: 10px; }
+.ingreso-ultimo { display: flex; gap: 12px; align-items: flex-start; margin-top: 12px; padding: 12px; border-radius: 12px; border: 2px solid; }
+.ingreso-ultimo.ok { background: #e8f5e9; border-color: #2e7d32; color: #1b5e20; }
+.ingreso-ultimo.tarde { background: #fff3e0; border-color: #ef6c00; color: #8a3b00; }
+.ingreso-ultimo.no { background: #fdecea; border-color: #c62828; color: #8e1c1c; }
+.ingreso-cuenta { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.ingreso-cuenta.ok { background: #e8f5e9; color: #1b5e20; }
+.ingreso-cuenta.tarde { background: #fff3e0; color: #b45309; }
+.ingreso-cuenta.no { background: #fdecea; color: #b42318; }
+.ingreso-fila { transition: background-color .6s, border-color .6s; }
+.ingreso-fila.ok { border-left-color: #2e7d32 !important; background: #f1f8f2; }
+.ingreso-fila.ok > svg { color: #2e7d32; }
+.ingreso-fila.tarde { border-left-color: #ef6c00 !important; background: #fff6ec; }
+.ingreso-fila.tarde > svg { color: #ef6c00; }
+.ingreso-fila.no { border-left-color: #c62828 !important; background: #fdf1f0; }
+.ingreso-fila.no > svg { color: #c62828; }
+.recien-aprobado { animation: aprobado-pulso 1.2s ease-out 3; }
+@keyframes aprobado-pulso {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(46, 125, 50, .7); background-color: #c8e6c9; }
+  40% { transform: scale(1.025); box-shadow: 0 0 0 10px rgba(46, 125, 50, 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(46, 125, 50, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .recien-aprobado, .escaner-linea { animation: none; } }

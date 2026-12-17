@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, LogOut, PenLine, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Clock, Eye, EyeOff, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
 import Modal from './Modal'
-import { Escanear, MovimientosHoy } from './CasetaEscaneo'
+import { Escanear, EscanerFijo, MovimientosHoy } from './CasetaEscaneo'
 import { avisarCambioAccesos } from './EnPlantaCaseta'
 import { minutosDespues } from './CasetaSalidaTarde'
 
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
+const vibrarTarde = () => { try { navigator.vibrate?.([60, 60, 60, 60, 60]) } catch { /* sin vibración */ } }
+const CLAVE_FIJO = 'caseta.escanerFijo'
+const leerFijo = () => { try { return localStorage.getItem(CLAVE_FIJO) === '1' } catch { return false } }
+const guardarFijo = (v) => { try { localStorage.setItem(CLAVE_FIJO, v ? '1' : '0') } catch { /* sin almacenamiento */ } }
 const TIPOS = { proveedor: 'Proveedor', visita: 'Visita' }
 
 /** Ventana para reconocer a la persona (foto grande): revisa si su ingreso o salida procede y solo entonces se
@@ -103,13 +107,17 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onS
 }
 
 /** Empleado: escaneo de su QR o búsqueda por nombre; la confirmación es en una ventana con su foto. */
-function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde }) {
+function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }) {
   const [q, setQ] = useState('')
   const [lista, setLista] = useState([])
   const [persona, setPersona] = useState(null)
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
-  useEffect(() => { setPersona(null); setError('') }, [tipo])
+  const [fijo, setFijo] = useState(leerFijo)   // escáner fijo visible (se recuerda en este equipo)
+  const [ultimo, setUltimo] = useState(null)   // resultado del último ingreso automático
+  const enCurso = useRef(false)
+  useEffect(() => { setPersona(null); setError(''); setUltimo(null) }, [tipo])
+  const alternarFijo = () => setFijo((v) => { guardarFijo(!v); return !v })
   useEffect(() => {
     if (!q.trim()) { setLista([]); return undefined }
     const t = setTimeout(() => api('/caseta/empleados', { query: { q, limite: 8 } }).then(setLista).catch(() => setLista([])), 250)
@@ -125,11 +133,61 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde }) {
       setPersona(l.find((x) => x.id === p.usuario_id) || { id: p.usuario_id, nombre: p.nombre, tiene_foto: p.tiene_foto })
     } catch (e) { setError(e.message); vibrar(false) } finally { setOcupado(false) }
   }
+  /** Ingreso por QR sin ventanas: a tiempo se registra; si llegó tarde, la solicitud de ingreso se envía sola a su
+   *  jefe inmediato (o a GH si no tiene) y queda en naranja en «Ingresos de hoy» hasta que la autoricen. */
+  async function ingresoAutomatico(codigo) {
+    if (enCurso.current) return
+    enCurso.current = true
+    setOcupado(true); setError('')
+    let quien = null
+    try {
+      const p = await api('/caseta/persona-qr', { query: { codigo } })
+      quien = { id: p.usuario_id, nombre: p.nombre, tiene_foto: p.tiene_foto, numero_empleado: p.numero_empleado }
+      const rev = await api('/caseta/accesos/empleado/revisar', { method: 'POST', body: { tipo: 'entrada', usuario_id: quien.id } })
+      if (rev.con_permiso) {
+        const r = await api('/caseta/accesos/empleado', { method: 'POST', body: { tipo: 'entrada', usuario_id: quien.id } })
+        setUltimo({ estado: 'ok', persona: quien, mensaje: r.mensaje, hora: r.hora, repetido: r.repetido })
+        vibrar(true)
+        onCambio()
+      } else if (/esperando autorización/.test(rev.mensaje)) {
+        setUltimo({ estado: 'tarde', persona: quien, mensaje: rev.mensaje })
+        vibrarTarde()
+      } else if (/ingreso por retardo/.test(rev.mensaje)) {
+        const r = await api('/caseta/retardos', { method: 'POST', body: { usuario_id: quien.id } })
+        const a = r.va_a_gh ? `GH (${r.aprobador_nombre || 'Gestión Humana'})` : r.aprobador_nombre
+        setUltimo({ estado: 'tarde', persona: quien, hora: r.hora_fin,
+          mensaje: `Llegó tarde (entrada ${r.hora_inicio}). Se pidió su ingreso a ${a}; espera la autorización.` })
+        vibrarTarde()
+        onRetardo?.()
+      } else {
+        setUltimo({ estado: 'no', persona: quien, mensaje: rev.mensaje })
+        vibrar(false)
+      }
+    } catch (e) {
+      setUltimo({ estado: 'no', persona: quien, mensaje: e.message })
+      vibrar(false)
+    } finally {
+      enCurso.current = false
+      setOcupado(false)
+    }
+  }
+  const leido = tipo === 'entrada' ? ingresoAutomatico : porQr
   const elegir = (e) => { setPersona(e); setQ(''); setLista([]); setError('') }
   return (
     <div className="card">
       <h3 className="fila" style={{ gap: 8, margin: '0 0 6px' }}>{tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />} Empleados</h3>
-      {qr && <Escanear formato="qr" texto={`Escanear QR · ${tipo === 'entrada' ? 'ingreso' : 'salida'}`} onCodigo={porQr} ocupado={ocupado} />}
+      {qr && (
+        <div className="escaner-cab">
+          <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
+            title={fijo ? 'Ocultar el cuadro del escáner' : 'Dejar el escáner fijo en pantalla'}>
+            {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Escáner fijo'}
+          </button>
+          {tipo === 'entrada' && <span className="muted" style={{ fontSize: 12 }}>El ingreso se registra al leer el QR; si llegó tarde, se pide solo a su jefe.</span>}
+        </div>
+      )}
+      {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
+      {qr && <Escanear formato="qr" texto={`Escanear QR · ${tipo === 'entrada' ? 'ingreso' : 'salida'}`} onCodigo={leido} ocupado={ocupado} soloManual={fijo} />}
+      {ultimo && <UltimoIngreso u={ultimo} onCerrar={() => setUltimo(null)} onOpciones={ultimo.persona && ultimo.estado === 'no' ? () => { setPersona(ultimo.persona); setUltimo(null) } : null} />}
       <div className="bp-input" style={{ marginTop: qr ? 12 : 0 }}><Search size={16} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o apellido" />
       </div>
@@ -148,6 +206,81 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde }) {
       {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
       {persona && <ConfirmarEmpleado key={`${persona.id}-${tipo}`} persona={persona} tipo={tipo} onCerrar={() => setPersona(null)}
         onCambio={onCambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} />}
+    </div>
+  )
+}
+
+const TITULOS = { ok: 'INGRESO REGISTRADO', tarde: 'LLEGÓ TARDE · ESPERANDO AUTORIZACIÓN', no: 'NO PUEDE INGRESAR' }
+
+/** Tarjeta del último QR leído: foto grande para reconocer a la persona y el resultado en su color. */
+function UltimoIngreso({ u, onCerrar, onOpciones }) {
+  return (
+    <div className={`ingreso-ultimo ${u.estado}`} role="status">
+      {u.persona && <Avatar usuario={{ id: u.persona.id, nombre: u.persona.nombre, tiene_foto: u.persona.tiene_foto }} tam={84} />}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="escaneo-titulo">{u.estado === 'ok' ? <CheckCircle2 size={20} /> : u.estado === 'tarde' ? <Hourglass size={20} /> : <XCircle size={20} />} {TITULOS[u.estado]}</div>
+        {u.persona && <div className="caseta-nombre">{u.persona.nombre}</div>}
+        <div style={{ fontSize: 13, marginTop: 2 }}>{u.mensaje}</div>
+        {u.hora && <div className="muted" style={{ fontSize: 12 }}>{u.repetido ? 'Ya se había registrado a las' : 'A las'} {u.hora}</div>}
+        {onOpciones && <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={onOpciones}><PenLine size={14} /> Ver opciones</button>}
+      </div>
+      <button className="icon-btn plain" title="Cerrar" onClick={onCerrar}><X size={16} /></button>
+    </div>
+  )
+}
+
+/** Ingresos de hoy: verde a tiempo; naranja a destiempo (esperando a su jefe o con permiso de caseta); al autorizarse
+ *  el retardo cambia a verde con una animación. */
+function IngresosHoy({ version, retardos, aprobados }) {
+  const [movs, setMovs] = useState([])
+  const cargar = () => api('/caseta/movimientos', { query: { clase: 'persona' } }).then(setMovs).catch(() => {})
+  useEffect(() => { cargar() }, [version])
+  const deRetardo = new Map()
+  movs.forEach((m) => { if (m.tipo === 'entrada' && m.permiso?.id) deRetardo.set(m.permiso.id, m) })
+  const filas = []
+  for (const r of retardos) {
+    if (r.estado === 'cancelado') continue
+    const m = deRetardo.get(r.id)
+    const quien = r.va_a_gh ? `GH (${r.aprobador_nombre || 'Gestión Humana'})` : r.aprobador_nombre
+    filas.push({
+      clave: `r${r.id}`, hora: r.hora_fin, persona: { id: r.usuario_id, nombre: r.nombre, tiene_foto: r.tiene_foto },
+      estado: r.estado === 'validado' ? 'ok' : r.estado === 'rechazado' ? 'no' : 'tarde', anim: aprobados.has(r.id),
+      texto: r.estado === 'validado' ? `Retardo autorizado por ${r.autorizo || 'su jefe'} (entrada ${r.hora_inicio})${m ? ` · ingresó ${m.hora}` : ''}`
+        : r.estado === 'rechazado' ? `Acceso denegado por ${r.autorizo || 'su jefe'}${r.motivo_rechazo ? `: ${r.motivo_rechazo}` : ''}`
+          : `Llegó tarde (entrada ${r.hora_inicio}) · esperando a ${quien || 'su jefe'}`,
+    })
+  }
+  for (const m of movs) {
+    if (m.tipo !== 'entrada' || !m.con_permiso || (m.permiso?.id && retardos.some((r) => r.id === m.permiso.id))) continue
+    const porCaseta = /sin permiso autorizado por caseta/i.test(m.detalle || '')
+    filas.push({ clave: `m${m.id}`, hora: m.hora, persona: m.persona ? { id: m.persona.usuario_id, nombre: m.persona.nombre, tiene_foto: m.persona.tiene_foto } : null,
+      estado: porCaseta ? 'tarde' : 'ok', texto: m.detalle })
+  }
+  filas.sort((a, b) => (b.hora || '').localeCompare(a.hora || ''))
+  const cuenta = (e) => filas.filter((f) => f.estado === e).length
+  return (
+    <div className="card" style={{ marginTop: 12 }}>
+      <div className="fila" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+        <b>Ingresos de hoy</b>
+        <span className="ingreso-cuenta ok">{cuenta('ok')} a tiempo / autorizados</span>
+        {cuenta('tarde') > 0 && <span className="ingreso-cuenta tarde">{cuenta('tarde')} a destiempo</span>}
+        {cuenta('no') > 0 && <span className="ingreso-cuenta no">{cuenta('no')} denegados</span>}
+        <div className="espacio" />
+        <button className="btn btn-sm" onClick={cargar}><Clock size={14} /> Actualizar</button>
+      </div>
+      {!filas.length && <div className="muted" style={{ padding: 12, textAlign: 'center' }}>Todavía no hay ingresos registrados hoy.</div>}
+      <div className="caseta-lista">
+        {filas.map((f) => (
+          <div key={f.clave} className={`caseta-item compacto ingreso-fila ${f.estado}${f.anim ? ' recien-aprobado' : ''}`}>
+            <Avatar usuario={{ id: f.persona?.id, nombre: f.persona?.nombre || '?', tiene_foto: f.persona?.tiene_foto }} tam={32} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div><b>{f.hora}</b> · {f.persona?.nombre || 'Ingreso'}</div>
+              <div className="muted" style={{ fontSize: 12 }}>{f.texto}</div>
+            </div>
+            {f.estado === 'ok' ? <CheckCircle2 size={18} /> : f.estado === 'tarde' ? <Hourglass size={18} /> : <XCircle size={18} />}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -349,7 +482,7 @@ function Visitas({ modo, lista, onCambio }) {
 }
 
 /** Pestaña Accesos de Caseta: ingresos y salidas de empleados, proveedores y visitas (el conteo va en la barra). */
-export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde }) {
+export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos = [], aprobados = new Set(), versionExterna = 0, onRetardo }) {
   const [modo, setModo] = useState('entrada')
   const [version, setVersion] = useState(0)
   const [visitas, setVisitas] = useState([])
@@ -359,6 +492,7 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde }) {
     const t = setInterval(cargar, 30000)
     return () => clearInterval(t)
   }, [version])
+  useEffect(() => { if (versionExterna) setVersion((v) => v + 1) }, [versionExterna])
   const cambio = () => { setVersion((v) => v + 1); avisarCambioAccesos() }
   return (
     <>
@@ -366,7 +500,8 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde }) {
         <button role="tab" className={modo === 'entrada' ? 'activo' : ''} onClick={() => setModo('entrada')}><ArrowDownLeft size={16} /> Ingreso</button>
         <button role="tab" className={modo === 'salida' ? 'activo' : ''} onClick={() => setModo('salida')}><ArrowUpRight size={16} /> Salida</button>
       </div>
-      <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} />
+      <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
+      {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} />}
       <Visitas modo={modo} lista={visitas} onCambio={cambio} />
       <MovimientosHoy version={version} clase="persona" />
     </>

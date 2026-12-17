@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import jsQR from 'jsqr'
 import { ArrowDownLeft, ArrowUpRight, Camera, CheckCircle2, Keyboard, Laptop, QrCode, RefreshCw, Search, UserRound, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { esNativo, escanearNativo } from '../nativo'
@@ -46,15 +47,97 @@ function LectorWeb({ formato, onLeido, onCerrar }) {
   )
 }
 
+/**
+ * Escáner fijo: la cámara queda abierta en un cuadro y lee QR sin tocar nada (más fluido que abrir el lector cada vez).
+ * Usa BarcodeDetector si el navegador lo trae y, si no (WebView de la app de Android), jsQR sobre el centro del cuadro.
+ * Un mismo código no se repite mientras siga frente a la cámara (5 s desde la última vez que se vio).
+ */
+export function EscanerFijo({ onCodigo, pausado = false }) {
+  const video = useRef(null)
+  const lienzo = useRef(null)
+  const cb = useRef(onCodigo)
+  const pausa = useRef(pausado)
+  const ultimo = useRef({ c: '', t: 0 })
+  const [error, setError] = useState('')
+  cb.current = onCodigo
+  pausa.current = pausado
+  useEffect(() => {
+    let stream, timer, activo = true, detector = null
+    async function iniciar() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError('Este equipo no permite abrir la cámara aquí; usa el botón para escanear o escribe el código.')
+        return
+      }
+      try {
+        if ('BarcodeDetector' in window) {
+          try {
+            const f = await window.BarcodeDetector.getSupportedFormats?.()
+            if (!f || f.includes('qr_code')) detector = new window.BarcodeDetector({ formats: ['qr_code'] })
+          } catch { detector = null }
+        }
+        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } })
+        if (!activo) { stream.getTracks().forEach((t) => t.stop()); return }
+        video.current.srcObject = stream
+        await video.current.play()
+      } catch (e) {
+        setError(/denied|NotAllowed|Permission/i.test(`${e?.name} ${e?.message}`)
+          ? 'Permite el uso de la cámara a SIP-O Caseta para usar el escáner fijo.'
+          : `No se pudo abrir la cámara: ${e?.message || e}`)
+        return
+      }
+      const leer = async () => {
+        if (!activo) return
+        const v = video.current
+        let texto = null
+        if (!pausa.current && v && v.readyState >= 2 && v.videoWidth) {
+          try {
+            if (detector) {
+              texto = (await detector.detect(v))[0]?.rawValue || null
+            } else {
+              // Centro cuadrado del video, reducido: suficiente para un QR y rápido en teléfonos modestos
+              const lado = Math.min(v.videoWidth, v.videoHeight)
+              const tam = Math.min(lado, 480)
+              const c = lienzo.current
+              c.width = tam
+              c.height = tam
+              const ctx = c.getContext('2d', { willReadFrequently: true })
+              ctx.drawImage(v, (v.videoWidth - lado) / 2, (v.videoHeight - lado) / 2, lado, lado, 0, 0, tam, tam)
+              texto = jsQR(ctx.getImageData(0, 0, tam, tam).data, tam, tam, { inversionAttempts: 'dontInvert' })?.data || null
+            }
+          } catch { /* cuadro sin código */ }
+        }
+        if (texto) {
+          const t = Date.now()
+          const mismo = texto === ultimo.current.c && t - ultimo.current.t < 5000
+          ultimo.current = { c: texto, t }
+          if (!mismo) cb.current(texto)
+        }
+        timer = setTimeout(leer, detector ? 120 : 180)
+      }
+      leer()
+    }
+    iniciar()
+    return () => { activo = false; clearTimeout(timer); stream?.getTracks().forEach((t) => t.stop()) }
+  }, [])
+  return (
+    <div className={`escaner-fijo${pausado ? ' pausado' : ''}`}>
+      <video ref={video} playsInline muted />
+      <canvas ref={lienzo} hidden />
+      <div className="escaner-marco"><span className="escaner-linea" /></div>
+      {error && <div className="escaner-error">{error}</div>}
+    </div>
+  )
+}
+
 const camaraWeb = () => typeof window !== 'undefined' && 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia
 
 /** Botón para escanear + captura manual del código como respaldo. */
-export function Escanear({ formato, texto, onCodigo, ocupado }) {
+export function Escanear({ formato, texto, onCodigo, ocupado, soloManual = false }) {
   const [web, setWeb] = useState(false)
   const [manual, setManual] = useState(false)
   const [codigo, setCodigo] = useState('')
   const [error, setError] = useState('')
-  const puedeCamara = esNativo() || camaraWeb()
+  const puedeCamara = !soloManual && (esNativo() || camaraWeb())
 
   async function abrir() {
     setError('')
