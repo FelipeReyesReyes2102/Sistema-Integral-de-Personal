@@ -3928,3 +3928,10 @@ html.pantalla-fija .acc-modo button { padding: 7px 10px; }
 .acc-controles .ojo-escaner { margin-top: auto; align-self: stretch; justify-content: center; }
 html.pantalla-fija .acc-controles .acc-modo button { padding: 7px 4px; }
 @media (max-width: 379px) { .acc-controles .acc-modo button svg { display: none; } .acc-controles .acc-modo button { font-size: 13.5px; } }
+/* Escáner desactivado: conserva su lugar y tamaño */
+.escaner-fijo.apagado { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px;
+  border: 2px dashed #9aa6b8; background: #eef1f6; color: #4b5563; cursor: pointer; font: inherit; text-align: center; }
+.escaner-fijo.apagado span { font-size: 13px; font-weight: 600; line-height: 1.2; }
+.escaner-fijo.apagado small { font-size: 11px; color: var(--muted, #6b7280); }
+.ojo-escaner.activo { background: #fff; color: #b42318; border-color: #f1b5ae; }
+.ojo-escaner:not(.activo) { background: var(--primary); color: #fff; border-color: var(--primary); }

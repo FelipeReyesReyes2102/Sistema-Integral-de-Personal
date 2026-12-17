@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Clock, CloudRain, Eye, EyeOff, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserCog, UserPlus, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, Camera, CameraOff, CheckCircle2, Clock, CloudRain, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserCog, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { MODO_CASETA } from '../appCaseta'
 import { useAuth } from '../auth'
@@ -12,7 +12,7 @@ import { minutosDespues } from './CasetaSalidaTarde'
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
 const vibrarTarde = () => { try { navigator.vibrate?.([60, 60, 60, 60, 60]) } catch { /* sin vibración */ } }
 const CLAVE_FIJO = 'caseta.escanerFijo'
-const leerFijo = () => { try { return localStorage.getItem(CLAVE_FIJO) === '1' } catch { return false } }
+const leerFijo = () => { try { return localStorage.getItem(CLAVE_FIJO) !== '0' } catch { return true } }   // activo salvo que lo apaguen
 const guardarFijo = (v) => { try { localStorage.setItem(CLAVE_FIJO, v ? '1' : '0') } catch { /* sin almacenamiento */ } }
 
 // Llegada tarde por un motivo general (tráfico, transporte…): mientras está activo, quien llega tarde entra sin retardo
@@ -164,7 +164,7 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
   useEffect(() => { setPersona(null); setError(''); setUltimo(null) }, [tipo])
   const alternarFijo = () => setFijo((v) => { guardarFijo(!v); return !v })
   // App de caseta con el escáner fijo: la pantalla no se desplaza; solo las listas, dentro de su recuadro
-  const pantallaFija = MODO_CASETA && qr && fijo
+  const pantallaFija = MODO_CASETA && qr   // el lugar del escáner no cambia aunque esté desactivado
   useEffect(() => {
     if (!pantallaFija) return undefined
     const h = document.documentElement
@@ -244,7 +244,11 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
   return (
     <div className="card accesos-empleados">
       <div className={`acc-fila${qr && fijo ? ' con-escaner' : ''}`}>
-        {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
+        {qr && (fijo ? <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} /> : (
+          <button type="button" className="escaner-fijo apagado" onClick={alternarFijo} title="Activar el escáner">
+            <CameraOff size={28} /><span>Escáner desactivado</span><small>Toca para activarlo</small>
+          </button>
+        ))}
         <div className="acc-controles">
           <div className={`segmentado acc-modo ${tipo}`} role="radiogroup" aria-label="Qué se registra">
             <button type="button" role="radio" aria-checked={tipo === 'entrada'} className={tipo === 'entrada' ? 'activo' : ''}
@@ -262,8 +266,8 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
           )}
           {qr && (
             <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
-              title={fijo ? 'Ocultar el cuadro del escáner' : 'Dejar el escáner fijo en pantalla'}>
-              {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Mostrar escáner'}
+              title={fijo ? 'Apagar la cámara del escáner' : 'Encender la cámara del escáner'}>
+              {fijo ? <CameraOff size={16} /> : <Camera size={16} />} {fijo ? 'Desactivar escáner' : 'Activar escáner'}
             </button>
           )}
         </div>
