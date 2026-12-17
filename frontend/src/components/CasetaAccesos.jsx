@@ -607,7 +607,7 @@ function Visitas({ modo, lista, onCambio }) {
   useEffect(() => { setAviso('') }, [modo])
   const listo = (t) => { setNueva(false); setGrupo(null); setAviso(t); onCambio() }
   return (
-    <div className="card">
+    <div className="card" style={{ marginTop: 12 }}>
       <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
         <h3 className="fila" style={{ gap: 8, margin: 0 }}><Building2 size={18} /> Proveedores y visitas</h3>
         <div className="espacio" />
@@ -641,8 +641,8 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
       <Empleados tipo={modo} onTipo={setModo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
       <div className="accesos-desplazable">
         {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />}
-        <Visitas modo={modo} lista={visitas} onCambio={cambio} />
         <MovimientosHoy version={version} clase="persona" />
+        <Visitas modo={modo} lista={visitas} onCambio={cambio} />
       </div>
     </>
   )
