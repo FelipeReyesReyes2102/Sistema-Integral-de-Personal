@@ -5,7 +5,7 @@ import { MODO_CASETA } from '../appCaseta'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
 import Modal from './Modal'
-import { Escanear, EscanerFijo, MovimientosHoy } from './CasetaEscaneo'
+import { EscanerFijo, MovimientosHoy } from './CasetaEscaneo'
 import { avisarCambioAccesos } from './EnPlantaCaseta'
 import { minutosDespues } from './CasetaSalidaTarde'
 
@@ -28,37 +28,28 @@ const guardarGeneral = (motivo) => {
   try { motivo ? localStorage.setItem(CLAVE_GENERAL, JSON.stringify({ dia: hoyLocal(), motivo })) : localStorage.removeItem(CLAVE_GENERAL) } catch { /* sin almacenamiento */ }
 }
 
-/** Casilla «Llegada tarde por motivo general» con la lista de motivos (u «Otro», escrito). */
+/** Motivo de la llegada tarde general (la casilla está junto al escáner): lista de motivos u «Otro», escrito. */
 function MotivoGeneral({ valor, onCambio }) {
-  const [abierto, setAbierto] = useState(!!valor)
   const [eleccion, setEleccion] = useState(valor && !MOTIVOS_GENERALES.includes(valor) ? 'otro' : valor || MOTIVOS_GENERALES[0])
   const [otro, setOtro] = useState(valor && !MOTIVOS_GENERALES.includes(valor) ? valor : '')
-  const motivo = eleccion === 'otro' ? otro.trim() : eleccion
-  const aplicar = (activo, m = motivo) => onCambio(activo && m.length >= 3 ? m : '')
+  const aplicar = (m) => onCambio(m.trim().length >= 3 ? m.trim() : '')
   return (
     <div className={`motivo-general${valor ? ' activo' : ''}`}>
-      <label className="mg-casilla">
-        <input type="checkbox" checked={abierto} onChange={(e) => { setAbierto(e.target.checked); aplicar(e.target.checked) }} />
-        <CloudRain size={16} /> <b>Llegada tarde por motivo general</b>
-      </label>
-      {abierto && (
-        <div style={{ marginTop: 8 }}>
-          <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <select value={eleccion} onChange={(e) => { setEleccion(e.target.value); if (e.target.value !== 'otro') aplicar(true, e.target.value); else onCambio('') }}>
-              {MOTIVOS_GENERALES.map((m) => <option key={m} value={m}>{m}</option>)}
-              <option value="otro">Otro…</option>
-            </select>
-            {eleccion === 'otro' && (
-              <input placeholder="¿Qué pasó?" maxLength={200} value={otro} onChange={(e) => setOtro(e.target.value)}
-                onBlur={() => aplicar(true)} onKeyDown={(e) => { if (e.key === 'Enter') aplicar(true) }} />
-            )}
-          </div>
-          <div className="mg-ayuda" style={{ fontSize: 12, marginTop: 6 }}>
-            {valor ? <>Activo hoy: <b>{valor}</b>. Quien llegue tarde entra <b>sin retardo y sin solicitud</b> al jefe. Desmárcalo cuando se normalice.</>
-              : 'Escribe el motivo para activarlo.'}
-          </div>
-        </div>
-      )}
+      <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <select value={eleccion} onChange={(e) => { setEleccion(e.target.value); if (e.target.value !== 'otro') aplicar(e.target.value); else onCambio('') }}
+          aria-label="Motivo general de la llegada tarde">
+          {MOTIVOS_GENERALES.map((m) => <option key={m} value={m}>{m}</option>)}
+          <option value="otro">Otro…</option>
+        </select>
+        {eleccion === 'otro' && (
+          <input placeholder="¿Qué pasó?" maxLength={200} value={otro} onChange={(e) => setOtro(e.target.value)}
+            onBlur={() => aplicar(otro)} onKeyDown={(e) => { if (e.key === 'Enter') aplicar(otro) }} />
+        )}
+      </div>
+      <div className="mg-ayuda" style={{ fontSize: 12, marginTop: 6 }}>
+        {valor ? <>Activo hoy: <b>{valor}</b>. Quien llegue tarde entra <b>sin retardo y sin solicitud</b> al jefe. Desmárcalo cuando se normalice.</>
+          : 'Escribe el motivo para activarlo.'}
+      </div>
     </div>
   )
 }
@@ -157,7 +148,7 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onS
 }
 
 /** Empleado: escaneo de su QR o búsqueda por nombre; la confirmación es en una ventana con su foto. */
-function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }) {
+function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }) {
   const [q, setQ] = useState('')
   const [lista, setLista] = useState([])
   const [persona, setPersona] = useState(null)
@@ -168,6 +159,7 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
   const [cambiar, setCambiar] = useState(null)   // retardo al que se le cambia el aprobador
   const [general, setGeneralEstado] = useState(leerGeneral)   // motivo general de llegada tarde activo hoy
   const setGeneral = (m) => { guardarGeneral(m); setGeneralEstado(m) }
+  const [conGeneral, setConGeneral] = useState(() => !!leerGeneral())   // casilla de motivo general marcada
   const enCurso = useRef(false)
   useEffect(() => { setPersona(null); setError(''); setUltimo(null) }, [tipo])
   const alternarFijo = () => setFijo((v) => { guardarFijo(!v); return !v })
@@ -186,8 +178,10 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
     const t = setTimeout(() => setUltimo(null), 8000)
     return () => clearTimeout(t)
   }, [pantallaFija, ultimo])
+  // Captura manual: con escáner, un número es la nómina (se registra como si leyera su QR); texto, busca por nombre
+  const esNomina = qr && /^\d+$/.test(q.trim())
   useEffect(() => {
-    if (!q.trim()) { setLista([]); return undefined }
+    if (!q.trim() || esNomina) { setLista([]); return undefined }
     const t = setTimeout(() => api('/caseta/empleados', { query: { q, limite: 8 } }).then(setLista).catch(() => setLista([])), 250)
     return () => clearTimeout(t)
   }, [q])
@@ -249,24 +243,44 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
   const elegir = (e) => { setPersona(e); setQ(''); setLista([]); setError('') }
   return (
     <div className="card accesos-empleados">
-      <h3 className="fila accesos-titulo" style={{ gap: 8, margin: '0 0 6px' }}>{tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />} Empleados</h3>
-      {tipo === 'entrada' && <MotivoGeneral valor={general} onCambio={setGeneral} />}
-      {qr && (
-        <div className="escaner-cab">
-          <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
-            title={fijo ? 'Ocultar el cuadro del escáner' : 'Dejar el escáner fijo en pantalla'}>
-            {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Escáner fijo'}
-          </button>
-          {tipo === 'entrada' && <span className="muted escaner-ayuda" style={{ fontSize: 12 }}>El ingreso se registra al leer el QR; si llegó tarde, se pide solo a su jefe.</span>}
+      <div className={`acc-fila${qr && fijo ? ' con-escaner' : ''}`}>
+        {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
+        <div className="acc-controles">
+          {qr && (
+            <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
+              title={fijo ? 'Ocultar el cuadro del escáner' : 'Dejar el escáner fijo en pantalla'}>
+              {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Mostrar escáner'}
+            </button>
+          )}
+          <label className={`acc-check${tipo === 'salida' ? ' salida' : ''}`}
+            title="Desmarcado registra ingresos; marcado registra salidas">
+            <input type="checkbox" checked={tipo === 'salida'} onChange={(e) => onTipo(e.target.checked ? 'salida' : 'entrada')} />
+            {tipo === 'salida' ? <ArrowUpRight size={16} /> : <ArrowDownLeft size={16} />}
+            <span><b>{tipo === 'salida' ? 'Registrando salidas' : 'Registrando ingresos'}</b><small>{tipo === 'salida' ? 'Desmarca para ingresos' : 'Marca para registrar salidas'}</small></span>
+          </label>
+          {tipo === 'entrada' && (
+            <label className={`acc-check${general ? ' general' : ''}`} title="Quien llegue tarde entra sin retardo y sin solicitud al jefe (solo hoy)">
+              <input type="checkbox" checked={conGeneral}
+                onChange={(e) => { setConGeneral(e.target.checked); setGeneral(e.target.checked ? general || MOTIVOS_GENERALES[0] : '') }} />
+              <CloudRain size={16} />
+              <span><b>Llegada tarde por motivo general</b>{general && <small>{general}</small>}</span>
+            </label>
+          )}
         </div>
-      )}
-      {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
-      {qr && <Escanear formato="qr" texto={`Escanear QR · ${tipo === 'entrada' ? 'ingreso' : 'salida'}`} onCodigo={leido} ocupado={ocupado} soloManual />}
+      </div>
+      {tipo === 'entrada' && conGeneral && <MotivoGeneral valor={general} onCambio={setGeneral} />}
+      <form className="acc-manual" onSubmit={(e) => {
+        e.preventDefault()
+        if (esNomina) { leido(q.trim()); setQ('') } else if (lista.length === 1) elegir(lista[0])
+      }}>
+        <div className="bp-input"><Search size={16} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} inputMode="search"
+            placeholder={qr ? 'Nómina (p. ej. 0183) o nombre' : 'Buscar por nombre o apellido'} />
+        </div>
+        {qr && <button className="btn btn-primary" disabled={!esNomina || ocupado}>Registrar</button>}
+      </form>
       {ultimo && <UltimoIngreso u={ultimo} onCerrar={() => setUltimo(null)}
         onCambiarAprobador={ultimo.retardo && ultimo.estado === 'tarde' ? () => setCambiar(ultimo.retardo) : null} onOpciones={ultimo.persona && ultimo.estado === 'no' ? () => { setPersona(ultimo.persona); setUltimo(null) } : null} />}
-      <div className="bp-input" style={{ marginTop: qr ? 12 : 0 }}><Search size={16} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o apellido" />
-      </div>
       {lista.length > 0 && (
         <div className="caseta-lista" style={{ marginTop: 6 }}>
           {lista.map((e) => (
@@ -624,11 +638,7 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
   const cambio = () => { setVersion((v) => v + 1); avisarCambioAccesos() }
   return (
     <>
-      <div className="segmentado accesos-modo" role="tablist">
-        <button role="tab" className={modo === 'entrada' ? 'activo' : ''} onClick={() => setModo('entrada')}><ArrowDownLeft size={16} /> Ingreso</button>
-        <button role="tab" className={modo === 'salida' ? 'activo' : ''} onClick={() => setModo('salida')}><ArrowUpRight size={16} /> Salida</button>
-      </div>
-      <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
+      <Empleados tipo={modo} onTipo={setModo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
       <div className="accesos-desplazable">
         {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />}
         <Visitas modo={modo} lista={visitas} onCambio={cambio} />
