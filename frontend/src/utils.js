@@ -228,6 +228,7 @@ export const RESULTADOS_ASISTENCIA = {
     a_tiempo: 'A tiempo', tarde_con_permiso: 'Llegó tarde con permiso', pendiente: 'Llegada tarde por aprobar',
     sin_registro: 'Llegada tarde sin registro de caseta', fuera: 'Llegó después de lo autorizado', retardo: 'Retardo sin permiso',
     denegado: 'Se le negó el ingreso por retardo', acceso_caseta: 'Retardo, caseta lo dejó entrar',
+    motivo_general: 'Llegó tarde por motivo general (sin retardo)',
   },
   salida: {
     a_tiempo: 'A tiempo', despues: 'Salió después de su hora', temprano_con_permiso: 'Salió temprano con permiso',

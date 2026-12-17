@@ -242,3 +242,32 @@ def test_caseta_deja_entrar_sin_permiso_con_su_motivo(monkeypatch):
     assert cas.post("/api/caseta/accesos/empleado/revisar", json={"tipo": "salida", "usuario_id": uid}).json()["puede_justificar"] is False
     assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "salida", "usuario_id": uid, "justificacion": "Se siente mal"}).status_code == 422
     _sin_turno(uid)
+
+
+def test_llegada_tarde_por_motivo_general_entra_sin_retardo_ni_solicitud(monkeypatch):
+    from app.models import Permiso
+    from app.routers import caseta_accesos
+    cas = _caseta()
+    uid = _usuario("ana@empresa.com")
+    _sin_turno(uid)
+    monkeypatch.setattr(caseta_accesos, "decidir_acceso", lambda db, u, ahora, tipo: (None, False, "Llegó después de su hora de entrada."))
+    with SessionLocal() as db:
+        permisos_antes = db.query(Permiso).filter(Permiso.usuario_id == uid).count()
+    assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid, "motivo_general": " "}).status_code == 422
+    r = cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid,
+                                                       "motivo_general": "Retraso del transporte de personal"})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["motivo_general"] == "Retraso del transporte de personal" and d["con_permiso"]
+    assert "motivo general" in d["mensaje"]
+    with SessionLocal() as db:
+        m = db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == uid).one()
+        assert m.motivo_general == "Retraso del transporte de personal" and m.justificacion is None
+        assert db.query(Permiso).filter(Permiso.usuario_id == uid).count() == permisos_antes  # sin solicitud al jefe
+    # Si ya hay una solicitud esperando al jefe, sigue su curso
+    monkeypatch.setattr(caseta_accesos, "decidir_acceso",
+                        lambda db, u, ahora, tipo: (None, False, "Su solicitud de ingreso por retardo está esperando autorización del jefe o de GH."))
+    _sin_turno(uid)
+    assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid,
+                                                          "motivo_general": "Tráfico"}).status_code == 422
+    _sin_turno(uid)

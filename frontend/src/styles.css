@@ -3831,3 +3831,13 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", 
   100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(46, 125, 50, 0); }
 }
 @media (prefers-reduced-motion: reduce) { .recien-aprobado, .escaner-linea { animation: none; } }
+/* Llegada tarde por motivo general (sin retardo) */
+.motivo-general { margin-bottom: 10px; padding: 10px 12px; border: 1px dashed var(--border, #d0d7e2); border-radius: 10px; }
+.motivo-general.activo { border: 2px solid #1565c0; background: #e8f1fd; color: #0d3c78; }
+.motivo-general select, .motivo-general input:not([type=checkbox]) { flex: 1; min-width: 180px; }
+.ingreso-ultimo.general { background: #e8f1fd; border-color: #1565c0; color: #0d3c78; }
+.ingreso-cuenta.general { background: #e8f1fd; color: #0d3c78; }
+.ingreso-fila.general { border-left-color: #1565c0 !important; background: #f0f6fe; }
+.ingreso-fila.general > svg { color: #1565c0; }
+.motivo-general .mg-casilla { display: flex; align-items: center; gap: 8px; cursor: pointer; margin: 0; font-weight: 400; }
+.motivo-general .mg-casilla input[type=checkbox] { width: 18px; height: 18px; min-width: 18px; margin: 0; flex: none; }

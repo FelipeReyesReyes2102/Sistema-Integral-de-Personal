@@ -1194,6 +1194,8 @@ class MovimientoCaseta(Base):
     detalle: Mapped[str | None] = mapped_column(Text)
     # Ingreso sin permiso que caseta dejó pasar bajo su responsabilidad: por qué lo dejó entrar
     justificacion: Mapped[str | None] = mapped_column(Text)
+    # Llegada tarde por un motivo general que afectó a muchos (tráfico, transporte…): entra sin retardo ni solicitud
+    motivo_general: Mapped[str | None] = mapped_column(String(200))
     registrado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
     fecha: Mapped[date] = mapped_column(Date, index=True)      # día local de la sede
     hora: Mapped[time] = mapped_column(Time)                   # hora local de la sede

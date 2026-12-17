@@ -48,6 +48,8 @@ class AccesoEmpleadoIn(BaseModel):
     codigo: str | None = Field(None, max_length=200)    # QR del empleado
     usuario_id: int | None = None                        # elegido en la búsqueda por nombre
     justificacion: str | None = Field(None, max_length=500)  # ingreso sin permiso que caseta deja pasar: por qué
+    # Llegada tarde por un motivo general que afectó a muchos (lo activa caseta): entra sin retardo y sin solicitud
+    motivo_general: str | None = Field(None, max_length=200)
 
 
 def _ultimo_mov(db: Session, u: Usuario, ahora_local: datetime) -> MovimientoCaseta | None:
@@ -163,6 +165,20 @@ def acceso_empleado(data: AccesoEmpleadoIn, db: Session = Depends(get_db), user:
         return {**_fila_mov(db, previo), "mensaje": previo.detalle, "repetido": True}
     permiso, valido, texto = decidir_acceso(db, u, ahora_local, data.tipo)
     justificacion = " ".join((data.justificacion or "").split())
+    general = " ".join((data.motivo_general or "").split())
+    if not valido and data.tipo == "entrada" and general:
+        if "esperando autorización" in texto:
+            raise HTTPException(422, texto)
+        if len(general) < 3:
+            raise HTTPException(422, "Elige el motivo general de la llegada tarde.")
+        texto = f"Llegada tarde por motivo general: {general}. Ingreso sin retardo."
+        m = _guardar(db, user, sede_id=u.sede_id, clase="persona", tipo="entrada", usuario_id=u.id, permiso_id=None,
+                     con_permiso=True, detalle=texto, fecha=ahora_local.date(), hora=ahora_local.time(),
+                     motivo_general=general)
+        auditar(db, "ingreso_motivo_general", usuario_id=u.id, actor_id=user.id,
+                detalle=f"movimiento {m.id} · {m.fecha:%d/%m/%Y} {m.hora:%H:%M} · {general}")
+        db.commit()
+        return {**_fila_mov(db, m), "mensaje": texto, "repetido": False}
     if not valido:
         if data.tipo != "entrada" or not justificacion:
             raise HTTPException(422, texto)

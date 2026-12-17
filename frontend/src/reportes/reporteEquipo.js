@@ -66,6 +66,7 @@ const RESULTADO = {
     sin_registro: 'Retardo autorizado sin registro de acceso', fuera: 'Ingreso posterior al horario autorizado',
     retardo: 'Retardo sin autorización', denegado: 'Acceso no autorizado por retardo',
     acceso_caseta: 'Retardo con acceso autorizado por vigilancia',
+    motivo_general: 'Llegada tarde justificada por motivo general',
   },
   salida: {
     a_tiempo: 'Puntual', despues: 'Salida posterior al horario', temprano_con_permiso: 'Salida anticipada autorizada',
@@ -334,6 +335,7 @@ function armarPaginas(doc, d, { alcance, generadoPor, logo }) {
         diferencia(nombre, x),
         x.tipo_nombre && `${x.tipo_nombre}${x.estado_permiso ? ` · ${estatusTexto(x.estado_permiso)}` : ''}`,
         x.acceso_caseta && `Acceso autorizado por vigilancia: ${x.acceso_caseta}`,
+        x.motivo_general && `Motivo general: ${x.motivo_general}`,
       ].filter(Boolean).join(' · ')
       return { t: `${x.hora || '—'} · ${RESULTADO[nombre][x.resultado] || RESULTADOS_ASISTENCIA[nombre][x.resultado] || x.resultado}`, sub: extra || null, punto: color, color: x.semaforo === 'verde' ? COLOR.tinta : color }
     }

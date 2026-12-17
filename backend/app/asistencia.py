@@ -10,6 +10,7 @@ Entrada
 - «pendiente» (ámbar): su permiso está por aprobar.  «sin_registro» (ámbar): tiene permiso pero caseta no registró su hora.
 - «fuera» (rojo): llegó después de lo autorizado.  «retardo» (rojo): llegó tarde sin permiso.
 - «denegado» (rojo): caseta pidió su ingreso por retardo y se lo negaron.
+- «motivo_general» (verde): llegó tarde por un motivo general que registró caseta (tráfico, transporte…); no es retardo.
 
 Salida
 - «a_tiempo» (verde): salió a su hora.  «despues» (verde): salió después de su hora.
@@ -33,6 +34,7 @@ TIPOS_PAREJA = (TIPO_RETARDO, SALIDA_TEMPRANA)
 # Salir después de su hora es incidencia pasados estos minutos (salida 17:00: después de las 17:30); antes es normal
 DESPUES_MIN = 30
 SEMAFORO = {"a_tiempo": "verde", "tarde_con_permiso": "verde", "temprano_con_permiso": "verde", "despues": "verde",
+            "motivo_general": "verde",
             "pendiente": "ambar", "sin_registro": "ambar", "acceso_caseta": "ambar",
             "fuera": "rojo", "retardo": "rojo", "temprano": "rojo", "denegado": "rojo"}
 
@@ -67,7 +69,7 @@ def _base_permiso(db: Session, p: Permiso) -> dict:
 
 def _cerrar(out: dict, resultado: str, turno: time | None) -> dict:
     out["resultado"], out["semaforo"] = resultado, SEMAFORO[resultado]
-    out["incidencia"] = resultado != "a_tiempo"
+    out["incidencia"] = resultado not in ("a_tiempo", "motivo_general")  # el motivo general no cuenta como retardo
     out["turno"] = _hhmm(turno)
     real = datetime.strptime(out["real"], "%H:%M").time() if out.get("real") else None
     out["minutos"] = _min(turno, real or (datetime.strptime(out["autorizado"], "%H:%M").time() if out.get("autorizado") else None))
@@ -110,6 +112,8 @@ def _entrada(db: Session, u: Usuario, dia: date, turno: time | None, p: Permiso 
         tarde = turno and datetime.combine(dia, libre.hora) > datetime.combine(dia, turno) + _tol(u, "tol_llegada_despues")
         # Retardo sin permiso que caseta dejó pasar con su justificación: queda por revisar (ámbar)
         r = ("acceso_caseta" if libre.justificacion else "retardo") if tarde else "a_tiempo"
+        if tarde and libre.motivo_general:
+            r, out["motivo_general"] = "motivo_general", libre.motivo_general
         return _cerrar(_con_caseta(out, libre), r, turno)
     return None
 

@@ -155,6 +155,7 @@ def _fila_mov(db: Session, m: MovimientoCaseta) -> dict:
     p = m.permiso
     return {"id": m.id, "clase": m.clase, "tipo": m.tipo, "fecha": m.fecha.isoformat(), "hora": _hhmm(m.hora),
             "con_permiso": m.con_permiso, "detalle": m.detalle, "equipo_codigo": m.equipo_codigo,
+            "motivo_general": m.motivo_general,
             "persona": _persona(m.usuario) if m.usuario else None,
             "permiso": {"id": p.id, "tipo": p.tipo, "tipo_nombre": tipos_permiso.nombre(db, m.usuario.sede_id if m.usuario else None, p.tipo),
                         "hora_inicio": _hhmm(p.hora_inicio), "hora_fin": _hhmm(p.hora_fin)} if p else None,

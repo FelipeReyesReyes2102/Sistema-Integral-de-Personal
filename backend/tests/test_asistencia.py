@@ -159,3 +159,16 @@ def test_calendario_general_filtra_por_jefe_segun_organigrama():
     assert ids[0] == jefe_id and uid in ids
     # Un jefe que no está en su alcance
     assert laura.get("/api/calendario/general", params={"anio": 2026, "jefe_id": 999999}).status_code == 404
+
+
+def test_llegada_tarde_por_motivo_general_no_es_retardo():
+    with SessionLocal() as db:
+        u, d, h = _carlos_y_dia(db)
+        _limpiar(db, u, [d])
+        db.add(MovimientoCaseta(sede_id=u.sede_id, clase="persona", tipo="entrada", usuario_id=u.id, fecha=d,
+                                hora=_mas(d, h["entrada"], 35), con_permiso=True, motivo_general="Tráfico o accidente vial"))
+        db.commit()
+        e = asistencia.dias(db, u, d, d)[d]["entrada"]
+        assert e["resultado"] == "motivo_general" and e["semaforo"] == "verde" and not e["incidencia"]
+        assert e["motivo_general"] == "Tráfico o accidente vial"
+        _limpiar(db, u, [d])

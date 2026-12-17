@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Clock, Eye, EyeOff, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Clock, CloudRain, Eye, EyeOff, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
@@ -13,12 +13,60 @@ const vibrarTarde = () => { try { navigator.vibrate?.([60, 60, 60, 60, 60]) } ca
 const CLAVE_FIJO = 'caseta.escanerFijo'
 const leerFijo = () => { try { return localStorage.getItem(CLAVE_FIJO) === '1' } catch { return false } }
 const guardarFijo = (v) => { try { localStorage.setItem(CLAVE_FIJO, v ? '1' : '0') } catch { /* sin almacenamiento */ } }
+
+// Llegada tarde por un motivo general (tráfico, transporte…): mientras está activo, quien llega tarde entra sin retardo
+// y sin solicitud al jefe. Se guarda en este equipo solo por el día de hoy.
+export const MOTIVOS_GENERALES = ['Tráfico o accidente vial', 'Retraso del transporte de personal', 'Lluvia o clima extremo',
+  'Bloqueo o manifestación', 'Falla en el acceso o lector de caseta']
+const CLAVE_GENERAL = 'caseta.motivoGeneral'
+const hoyLocal = () => new Date().toLocaleDateString('en-CA')
+const leerGeneral = () => {
+  try { const v = JSON.parse(localStorage.getItem(CLAVE_GENERAL) || 'null'); return v && v.dia === hoyLocal() ? v.motivo : '' } catch { return '' }
+}
+const guardarGeneral = (motivo) => {
+  try { motivo ? localStorage.setItem(CLAVE_GENERAL, JSON.stringify({ dia: hoyLocal(), motivo })) : localStorage.removeItem(CLAVE_GENERAL) } catch { /* sin almacenamiento */ }
+}
+
+/** Casilla «Llegada tarde por motivo general» con la lista de motivos (u «Otro», escrito). */
+function MotivoGeneral({ valor, onCambio }) {
+  const [abierto, setAbierto] = useState(!!valor)
+  const [eleccion, setEleccion] = useState(valor && !MOTIVOS_GENERALES.includes(valor) ? 'otro' : valor || MOTIVOS_GENERALES[0])
+  const [otro, setOtro] = useState(valor && !MOTIVOS_GENERALES.includes(valor) ? valor : '')
+  const motivo = eleccion === 'otro' ? otro.trim() : eleccion
+  const aplicar = (activo, m = motivo) => onCambio(activo && m.length >= 3 ? m : '')
+  return (
+    <div className={`motivo-general${valor ? ' activo' : ''}`}>
+      <label className="mg-casilla">
+        <input type="checkbox" checked={abierto} onChange={(e) => { setAbierto(e.target.checked); aplicar(e.target.checked) }} />
+        <CloudRain size={16} /> <b>Llegada tarde por motivo general</b>
+      </label>
+      {abierto && (
+        <div style={{ marginTop: 8 }}>
+          <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <select value={eleccion} onChange={(e) => { setEleccion(e.target.value); if (e.target.value !== 'otro') aplicar(true, e.target.value); else onCambio('') }}>
+              {MOTIVOS_GENERALES.map((m) => <option key={m} value={m}>{m}</option>)}
+              <option value="otro">Otro…</option>
+            </select>
+            {eleccion === 'otro' && (
+              <input placeholder="¿Qué pasó?" maxLength={200} value={otro} onChange={(e) => setOtro(e.target.value)}
+                onBlur={() => aplicar(true)} onKeyDown={(e) => { if (e.key === 'Enter') aplicar(true) }} />
+            )}
+          </div>
+          <div style={{ fontSize: 12, marginTop: 6 }}>
+            {valor ? <>Activo hoy: <b>{valor}</b>. Quien llegue tarde entra <b>sin retardo y sin solicitud</b> al jefe. Desmárcalo cuando se normalice.</>
+              : 'Escribe el motivo para activarlo.'}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
 const TIPOS = { proveedor: 'Proveedor', visita: 'Visita' }
 
 /** Ventana para reconocer a la persona (foto grande): revisa si su ingreso o salida procede y solo entonces se
  *  registra. Un intento sin permiso no se guarda: si llegó tarde, caseta pide la aprobación del jefe (solicitud de
  *  ingreso por retardo) o lo deja entrar escribiendo por qué (se ve en su entrada del día). */
-function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onSalidaTarde }) {
+function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onSalidaTarde, general }) {
   const [rev, setRev] = useState(null)   // revisión previa (no guarda nada)
   const [res, setRes] = useState(null)   // registro hecho
   const [error, setError] = useState('')
@@ -32,11 +80,11 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onS
       .catch((e) => setError(e.message))
   }, [persona.id, tipo])
 
-  async function registrar() {
+  async function registrar(extra) {
     setOcupado(true); setError('')
     try {
       const r = await api('/caseta/accesos/empleado', { method: 'POST',
-        body: { tipo, usuario_id: persona.id, ...(justificar ? { justificacion: motivo.trim() } : {}) } })
+        body: { tipo, usuario_id: persona.id, ...(justificar ? { justificacion: motivo.trim() } : {}), ...(extra || {}) } })
       setRes(r)
       vibrar(true)
       onCambio()
@@ -62,7 +110,7 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onS
       ) : denegado && justificar ? (
         <>
           <button className="btn" onClick={() => setJustificar(false)}>Regresar</button>
-          <button className="btn btn-primary" onClick={registrar} disabled={ocupado || motivo.trim().length < 5}>
+          <button className="btn btn-primary" onClick={() => registrar()} disabled={ocupado || motivo.trim().length < 5}>
             <ArrowDownLeft size={16} /> {ocupado ? 'Registrando…' : 'Dar ingreso'}
           </button>
         </>
@@ -70,12 +118,13 @@ function ConfirmarEmpleado({ persona, tipo, onCerrar, onCambio, onSolicitar, onS
         <>
           <button className="btn" onClick={onCerrar}>Cerrar</button>
           {rev.puede_justificar && <button className="btn" onClick={() => setJustificar(true)}><PenLine size={15} /> Dejar entrar con motivo</button>}
-          {tipo === 'entrada' && !esperando && <button className="btn btn-primary" onClick={() => { onCerrar(); onSolicitar(persona) }}><Send size={15} /> Pedir aprobación del jefe</button>}
+          {tipo === 'entrada' && !esperando && general && <button className="btn btn-primary" disabled={ocupado} onClick={() => registrar({ motivo_general: general })}><CloudRain size={15} /> Entrar por motivo general</button>}
+          {tipo === 'entrada' && !esperando && !general && <button className="btn btn-primary" onClick={() => { onCerrar(); onSolicitar(persona) }}><Send size={15} /> Pedir aprobación del jefe</button>}
         </>
       ) : (
         <>
           <button className="btn" onClick={onCerrar}>Cancelar</button>
-          <button className="btn btn-primary" onClick={registrar} disabled={ocupado || !rev}>
+          <button className="btn btn-primary" onClick={() => registrar()} disabled={ocupado || !rev}>
             {tipo === 'entrada' ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />} {ocupado ? 'Registrando…' : verbo}
           </button>
         </>
@@ -115,6 +164,8 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
   const [ocupado, setOcupado] = useState(false)
   const [fijo, setFijo] = useState(leerFijo)   // escáner fijo visible (se recuerda en este equipo)
   const [ultimo, setUltimo] = useState(null)   // resultado del último ingreso automático
+  const [general, setGeneralEstado] = useState(leerGeneral)   // motivo general de llegada tarde activo hoy
+  const setGeneral = (m) => { guardarGeneral(m); setGeneralEstado(m) }
   const enCurso = useRef(false)
   useEffect(() => { setPersona(null); setError(''); setUltimo(null) }, [tipo])
   const alternarFijo = () => setFijo((v) => { guardarFijo(!v); return !v })
@@ -152,6 +203,12 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
       } else if (/esperando autorización/.test(rev.mensaje)) {
         setUltimo({ estado: 'tarde', persona: quien, mensaje: rev.mensaje })
         vibrarTarde()
+      } else if (/ingreso por retardo/.test(rev.mensaje) && general) {
+        // Motivo general activo: entra sin retardo y sin pedir nada al jefe
+        const r = await api('/caseta/accesos/empleado', { method: 'POST', body: { tipo: 'entrada', usuario_id: quien.id, motivo_general: general } })
+        setUltimo({ estado: 'general', persona: quien, mensaje: r.mensaje, hora: r.hora, repetido: r.repetido })
+        vibrar(true)
+        onCambio()
       } else if (/ingreso por retardo/.test(rev.mensaje)) {
         const r = await api('/caseta/retardos', { method: 'POST', body: { usuario_id: quien.id } })
         const a = r.va_a_gh ? `GH (${r.aprobador_nombre || 'Gestión Humana'})` : r.aprobador_nombre
@@ -176,6 +233,7 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
   return (
     <div className="card">
       <h3 className="fila" style={{ gap: 8, margin: '0 0 6px' }}>{tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />} Empleados</h3>
+      {tipo === 'entrada' && <MotivoGeneral valor={general} onCambio={setGeneral} />}
       {qr && (
         <div className="escaner-cab">
           <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
@@ -205,12 +263,12 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
       )}
       {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
       {persona && <ConfirmarEmpleado key={`${persona.id}-${tipo}`} persona={persona} tipo={tipo} onCerrar={() => setPersona(null)}
-        onCambio={onCambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} />}
+        onCambio={onCambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} general={tipo === 'entrada' ? general : ''} />}
     </div>
   )
 }
 
-const TITULOS = { ok: 'INGRESO REGISTRADO', tarde: 'LLEGÓ TARDE · ESPERANDO AUTORIZACIÓN', no: 'NO PUEDE INGRESAR' }
+const TITULOS = { ok: 'INGRESO REGISTRADO', general: 'INGRESO · MOTIVO GENERAL', tarde: 'LLEGÓ TARDE · ESPERANDO AUTORIZACIÓN', no: 'NO PUEDE INGRESAR' }
 
 /** Tarjeta del último QR leído: foto grande para reconocer a la persona y el resultado en su color. */
 function UltimoIngreso({ u, onCerrar, onOpciones }) {
@@ -218,7 +276,7 @@ function UltimoIngreso({ u, onCerrar, onOpciones }) {
     <div className={`ingreso-ultimo ${u.estado}`} role="status">
       {u.persona && <Avatar usuario={{ id: u.persona.id, nombre: u.persona.nombre, tiene_foto: u.persona.tiene_foto }} tam={84} />}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div className="escaneo-titulo">{u.estado === 'ok' ? <CheckCircle2 size={20} /> : u.estado === 'tarde' ? <Hourglass size={20} /> : <XCircle size={20} />} {TITULOS[u.estado]}</div>
+        <div className="escaneo-titulo">{u.estado === 'ok' ? <CheckCircle2 size={20} /> : u.estado === 'general' ? <CloudRain size={20} /> : u.estado === 'tarde' ? <Hourglass size={20} /> : <XCircle size={20} />} {TITULOS[u.estado]}</div>
         {u.persona && <div className="caseta-nombre">{u.persona.nombre}</div>}
         <div style={{ fontSize: 13, marginTop: 2 }}>{u.mensaje}</div>
         {u.hora && <div className="muted" style={{ fontSize: 12 }}>{u.repetido ? 'Ya se había registrado a las' : 'A las'} {u.hora}</div>}
@@ -254,7 +312,7 @@ function IngresosHoy({ version, retardos, aprobados }) {
     if (m.tipo !== 'entrada' || !m.con_permiso || (m.permiso?.id && retardos.some((r) => r.id === m.permiso.id))) continue
     const porCaseta = /sin permiso autorizado por caseta/i.test(m.detalle || '')
     filas.push({ clave: `m${m.id}`, hora: m.hora, persona: m.persona ? { id: m.persona.usuario_id, nombre: m.persona.nombre, tiene_foto: m.persona.tiene_foto } : null,
-      estado: porCaseta ? 'tarde' : 'ok', texto: m.detalle })
+      estado: m.motivo_general ? 'general' : porCaseta ? 'tarde' : 'ok', texto: m.motivo_general ? `Motivo general: ${m.motivo_general} · sin retardo` : m.detalle })
   }
   filas.sort((a, b) => (b.hora || '').localeCompare(a.hora || ''))
   const cuenta = (e) => filas.filter((f) => f.estado === e).length
@@ -263,6 +321,7 @@ function IngresosHoy({ version, retardos, aprobados }) {
       <div className="fila" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
         <b>Ingresos de hoy</b>
         <span className="ingreso-cuenta ok">{cuenta('ok')} a tiempo / autorizados</span>
+        {cuenta('general') > 0 && <span className="ingreso-cuenta general">{cuenta('general')} por motivo general</span>}
         {cuenta('tarde') > 0 && <span className="ingreso-cuenta tarde">{cuenta('tarde')} a destiempo</span>}
         {cuenta('no') > 0 && <span className="ingreso-cuenta no">{cuenta('no')} denegados</span>}
         <div className="espacio" />
@@ -277,7 +336,7 @@ function IngresosHoy({ version, retardos, aprobados }) {
               <div><b>{f.hora}</b> · {f.persona?.nombre || 'Ingreso'}</div>
               <div className="muted" style={{ fontSize: 12 }}>{f.texto}</div>
             </div>
-            {f.estado === 'ok' ? <CheckCircle2 size={18} /> : f.estado === 'tarde' ? <Hourglass size={18} /> : <XCircle size={18} />}
+            {f.estado === 'ok' ? <CheckCircle2 size={18} /> : f.estado === 'general' ? <CloudRain size={18} /> : f.estado === 'tarde' ? <Hourglass size={18} /> : <XCircle size={18} />}
           </div>
         ))}
       </div>

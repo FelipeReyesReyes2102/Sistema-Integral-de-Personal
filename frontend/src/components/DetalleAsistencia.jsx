@@ -29,6 +29,7 @@ function Lado({ titulo, icono: Icono, x, horario }) {
     // Entró sin permiso y caseta lo dejó pasar bajo su responsabilidad
     x.acceso_caseta_por && x.acceso_caseta_por !== x.registrado_por && ['Lo dejó entrar', x.acceso_caseta_por],
     x.acceso_caseta && ['Por qué lo dejó entrar caseta', x.acceso_caseta],
+    x.motivo_general && ['Motivo general de la llegada tarde', x.motivo_general],
     x.motivo && ['Motivo', x.motivo],
     x.motivo_rechazo && ['Motivo del rechazo', x.motivo_rechazo],
   ].filter(Boolean)

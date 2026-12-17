@@ -68,7 +68,7 @@ def totales(filas: list[dict]) -> dict:
 
 
 _CAMPOS_LADO = ("hora", "real", "resultado", "semaforo", "minutos", "turno", "autorizado", "tipo_nombre", "estado_permiso",
-                "origen", "motivo", "acceso_caseta", "acceso_caseta_por")
+                "origen", "motivo", "acceso_caseta", "acceso_caseta_por", "motivo_general")
 
 
 def incidencias(dias_asis: dict) -> list[dict]:
