@@ -194,35 +194,72 @@ def require_roles(*roles: str):
     return dependencia
 
 
-require_admin = require_roles(*ROLES_ADMIN)
-require_config = require_roles(*ROLES_ADMIN, "administrador")  # Ajustes de la sede (incluye al Administrador)
+require_admin = require_roles(*ROLES_ADMIN)  # solo para reglas que siguen siendo por rol; el acceso va por función
+
+
+def require_permiso(*funciones: str):
+    """Dependencia: permite a quien tenga al menos una de las funciones (Configuración → Tipos de usuario)."""
+    from .accesos import puede
+
+    def dependencia(user: Usuario = Depends(get_current_user)) -> Usuario:
+        if not puede(user, *funciones):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "No tienes permiso para realizar esta acción")
+        return user
+    return dependencia
+
+
+require_config = require_roles(*ROLES_ADMIN, "administrador")  # (anterior) Ajustes de la sede; ahora por función
 require_superadmin = require_roles(ROL_SUPERADMIN)
+
+
 def require_medico(user: Usuario = Depends(get_current_user)) -> Usuario:
-    """Médico de planta o usuario con permiso para registrar consultas médicas."""
-    if not es_medico(user):
+    """Médico de planta o usuario con permiso para registrar consultas médicas (función «consultas.registrar»)."""
+    from .accesos import puede
+    if not puede(user, "consultas.registrar"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "No tienes permiso para registrar consultas médicas")
     return user
 
 
-def require_jefe(user: Usuario = Depends(get_current_user)) -> Usuario:
-    if not (user.es_jefe or es_admin(user)):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Solo los jefes pueden realizar esta acción")
-    return user
+def require_jefe_o(*funciones: str):
+    """Dependencia: jefes (casilla «Es jefe») o quien tenga alguna de las funciones (p. ej. calendario de la sede)."""
+    from .accesos import puede
+
+    def dependencia(user: Usuario = Depends(get_current_user)) -> Usuario:
+        if not (user.es_jefe or puede(user, *funciones)):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Solo los jefes pueden realizar esta acción")
+        return user
+    return dependencia
+
+
+require_jefe = require_jefe_o("calendario.general")
+
+
+def permisos_funciones(user: Usuario) -> frozenset[str]:
+    from .accesos import permisos
+    return permisos(user)
 
 
 def permisos_de(user: Usuario) -> list[str]:
+    return sorted(permisos_funciones(user)) + _permisos_anteriores(user)
+
+
+def _permisos_anteriores(user: Usuario) -> list[str]:
+    """Claves anteriores que aún lee el navegador, calculadas con las funciones del tipo de usuario."""
+    from .accesos import puede
     p = ["vacaciones:solicitar", "permisos:solicitar"]
-    if user.es_jefe or es_admin(user):
+    if user.es_jefe or puede(user, "aprobaciones.sede"):
         p += ["solicitudes:aprobar", "equipo:consultar"]
-    if es_admin(user):
-        p += ["usuarios:administrar", "catalogos:administrar", "solicitudes:todas"]
-    elif user.rol == "administrador":
+    if puede(user, "empleados.editar"):
+        p += ["usuarios:administrar"]
+    if any(f.startswith("configuracion.") for f in permisos_funciones(user)):
         p += ["catalogos:administrar"]
+    if puede(user, "aprobaciones.sede"):
+        p += ["solicitudes:todas"]
     if user.rol == ROL_SUPERADMIN:
         p += ["config:microsoft", "usuarios:superadmin"]
-    if es_medico(user):
+    if puede(user, "consultas.registrar"):
         p += ["consultas:registrar"]
-    if user.rol == "caseta" or es_admin(user):
+    if puede(user, "caseta.usar"):
         p += ["caseta:consultar"]
     if user.puede_ti or user.rol == "superadmin":
         p += ["equipos:revisar"]

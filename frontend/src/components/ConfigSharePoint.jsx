@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { CalendarCheck, Laptop, Clock, ExternalLink, Link2, ListPlus, MessageSquareMore, Plus, RefreshCw, Save, Send, Share2, Unlink } from 'lucide-react'
 import { api } from '../api'
 import { SALIDAS_EQUIPO, fmtFecha } from '../utils'
+import { confirmar } from './Dialogos'
 
 const TITULOS = { vacaciones: { t: 'Vacaciones', i: CalendarCheck }, permisos: { t: 'Permisos y home office', i: Clock }, equipos: { t: 'Salida de equipos', i: Laptop } }
 const esPorTipo = (t) => /^p\d+$/.test(t)  // lista propia de un tipo de permiso
@@ -49,8 +50,8 @@ function Lista({ datos, onCambio, sedeId }) {
     (r) => (r.encolados ? `${r.encolados} solicitud(es) en cola; se envían en segundo plano.` : 'No hay solicitudes nuevas que enviar desde esa fecha.'))
   const reintentar = () => correr('reintentar', () => api(`/sharepoint/${tipo}/reintentar`, { sede: sedeId, method: 'POST' }), 'Reintentando en segundo plano…')
   const actualizar = () => correr('actualizar', () => api('/sharepoint', { sede: sedeId }).then((r) => r.listas[tipo]))
-  const desconectar = () => {
-    if (!window.confirm('¿Dejar de enviar a esta lista? No se borra nada en SharePoint.')) return
+  const desconectar = async () => {
+    if (!await confirmar('¿Dejar de enviar a esta lista? No se borra nada en SharePoint.', { peligro: true })) return
     correr('desconectar', () => api(`/sharepoint/${tipo}`, { sede: sedeId, method: 'DELETE' }), 'Lista desconectada.')
   }
 

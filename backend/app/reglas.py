@@ -5,7 +5,9 @@ Planta:    se otorgan las mismas horas que a oficinas (días de ley x 8 h) pero 
            de planta consume 12 h. Año 1 = 12 x 8 = 96 h / 12 = 8 días.
 Bloque:    en cada periodo se debe tomar AL MENOS UNA VEZ un bloque de días laborales seguidos
            (6 oficinas / 4 planta). Se permiten solicitudes más cortas siempre que, mientras no se
-           haya tomado ese bloque, el saldo restante siga alcanzando para tomarlo.
+           haya tomado ese bloque, el saldo restante siga alcanzando para tomarlo. El bloque se reconoce
+           solo: cuentan los turnos realmente descontados y varias solicitudes seguidas (entre ellas solo
+           hay descansos o festivos) se juntan; ver `forma_bloque`.
 Vigencia:  los días de cada periodo se pueden disfrutar durante 18 meses desde que se otorgan;
            después, el saldo no usado del periodo se pierde.
 """
@@ -81,8 +83,12 @@ class Ciclo:
     dias_descanso: int = 4
     fecha_inicio: date | None = None
     programadas: dict = field(default_factory=dict)  # {lunes: (días,)}: semanas programadas a mano (mandan)
+    patron: tuple[int, ...] = ()           # rol por patrón: turno de cada día del ciclo (0 = descanso)
+    cambios: dict = field(default_factory=dict)  # rol por patrón: {fecha: turno_id} cambiados a mano (0 = descanso)
 
     def es_laboral(self, d: date) -> bool:
+        if d in self.cambios:
+            return self.cambios[d] != 0
         if self.programadas:
             dias = self.programadas.get(d - timedelta(days=d.weekday()))
             if dias is not None:
@@ -91,10 +97,50 @@ class Ciclo:
 
     def es_laboral_ciclo(self, d: date) -> bool:
         """Según el ciclo, sin las semanas programadas a mano."""
+        if self.tipo == "patron" and self.patron and self.fecha_inicio:
+            return turno_patron(self.patron, self.fecha_inicio, d) != 0
         if self.tipo == "rotativo" and self.fecha_inicio and (self.dias_trabajo + self.dias_descanso) > 0:
             pos = (d - self.fecha_inicio).days % (self.dias_trabajo + self.dias_descanso)
             return pos < self.dias_trabajo
         return d.weekday() in self.dias_semana
+
+
+def parse_patron(texto: str | None) -> tuple[int, ...]:
+    """"2,2,0,3" -> (2, 2, 0, 3): turno de cada día del rol por patrón (0 = descanso)."""
+    return tuple(int(x) for x in (texto or "").split(",") if x.strip().isdigit())
+
+
+def turno_patron(patron: tuple[int, ...], inicio: date, d: date) -> int:
+    """Turno (id) que el rol por patrón asigna al día `d` (0 = descansa). El patrón se repite desde `inicio`."""
+    if not patron:
+        return 0
+    return patron[(d - inicio).days % len(patron)]
+
+
+# Jornada máxima semanal por defecto (México): 48 h y, con la reforma, 46 h a partir de 2027
+JORNADA_MAXIMA = ((date(2000, 1, 1), 48), (date(2027, 1, 1), 46))
+
+
+def parse_jornada_maxima(texto: str | None) -> tuple[tuple[date, int], ...]:
+    """"2000-01-01:48;2027-01-01:46" -> ((desde, horas), ...) ordenado; vacío = la de la ley."""
+    res = []
+    for parte in (texto or "").split(";"):
+        if ":" not in parte:
+            continue
+        f, h = parte.split(":", 1)
+        try:
+            res.append((date.fromisoformat(f.strip()), int(h)))
+        except ValueError:
+            continue
+    return tuple(sorted(res)) or JORNADA_MAXIMA
+
+
+def jornada_maxima_en(limites: tuple[tuple[date, int], ...], d: date) -> int | None:
+    vigente = None
+    for desde, horas in limites:
+        if desde <= d:
+            vigente = horas
+    return vigente
 
 
 def parse_dias_semana(texto: str | None) -> tuple[int, ...]:
@@ -129,6 +175,35 @@ def dias_laborales(inicio: date, fin: date, ciclo: Ciclo, festivos: set[date]) -
             dias.append(d)
         d += timedelta(days=1)
     return dias
+
+
+def tramos_seguidos(solicitudes: Iterable[tuple[date, date, float]], ciclo: Ciclo, festivos: set[date]
+                    ) -> list[tuple[date, date, float]]:
+    """Junta las solicitudes `(inicio, fin, turnos)` que quedan seguidas: entre el fin de una y el inicio de la
+    siguiente solo hay días de descanso o festivos. Devuelve los tramos `(inicio, fin, turnos sumados)`."""
+    tramos: list[list] = []
+    for ini, fin, turnos in sorted(solicitudes):
+        if tramos:
+            t = tramos[-1]
+            d, pegado = t[1] + timedelta(days=1), True
+            while d < ini:
+                if ciclo.es_laboral(d) and d not in festivos:
+                    pegado = False
+                    break
+                d += timedelta(days=1)
+            if pegado:
+                t[1] = max(t[1], fin)
+                t[2] += turnos
+                continue
+        tramos.append([ini, fin, turnos])
+    return [tuple(t) for t in tramos]
+
+
+def forma_bloque(solicitudes: Iterable[tuple[date, date, float]], minimo: int, ciclo: Ciclo, festivos: set[date]) -> bool:
+    """¿Las solicitudes `(inicio, fin, turnos)` forman al menos un tramo de `minimo` días seguidos?
+    `turnos`: los días que realmente se descontaron (horas / horas por día), aunque hoy el turno de la persona
+    marque alguno de esos días como descanso (p. ej. vacaciones capturadas de antes de un cambio de turno)."""
+    return any(t >= minimo - 1e-6 for _, _, t in tramos_seguidos(solicitudes, ciclo, festivos))
 
 
 def sumar_anios(d: date, anios: int) -> date:
@@ -249,7 +324,8 @@ def validar_vacaciones(
     bloque_minimo: int | None = None,
     dias_anticipacion: int = 0,
 ) -> ResultadoValidacion:
-    """`tiene_bloque`: el periodo ya tiene una solicitud activa de al menos el mínimo de días seguidos.
+    """`tiene_bloque`: el periodo ya tiene su bloque de días seguidos (o lo completa esta solicitud junto con
+    otras que quedan seguidas).
     `horas_dia` y `bloque_minimo` vienen del tipo de jornada del empleado (por defecto, los de su categoría)."""
     errores: list[str] = []
     advertencias: list[str] = []

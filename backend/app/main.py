@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
-from . import aprobacion_flujo, bitacora, config_dinamica, eventos_solicitud, rotacion, sharepoint
+from . import aprobacion_flujo, bitacora, config_dinamica, eventos_solicitud, organigrama, rotacion, sharepoint
 from . import flujos as flujos_aprobacion
 from .config import settings
 from .database import SessionLocal, engine
@@ -18,9 +18,9 @@ from .migraciones import actualizar_esquema
 from .models import ROL_CASETA
 from .vista_caseta import limpiar as limpiar_vista_caseta
 from .routers import (
-    auth, calendario, catalogos, configuracion, consultas, correo, equipo, permisos,
+    auth, calendario, cancelaciones as cancelaciones_router, catalogos, configuracion, consultas, correo, equipo, permisos,
     politica, rotacion as rotacion_router, sedes, usuarios, vacaciones, bitacora as bitacora_router, sharepoint as sharepoint_router, fotos_sharepoint as fotos_router, caseta_acceso as caseta_acceso_router, caseta_accesos as caseta_accesos_router,
-    aprobacion_flujo as aprobacion_router, tipos_permiso as tipos_permiso_router, flujos as flujos_router, incapacidades as incapacidades_router, caseta as caseta_router, caseta_registro as caseta_registro_router, equipos as equipos_router, estimados as estimados_router, importar as importar_router, manuales as manuales_router, api_externa as api_externa_router,
+    aprobacion_flujo as aprobacion_router, tipos_permiso as tipos_permiso_router, flujos as flujos_router, tipos_usuario as tipos_usuario_router, incapacidades as incapacidades_router, caseta as caseta_router, caseta_registro as caseta_registro_router, equipos as equipos_router, estimados as estimados_router, importar as importar_router, manuales as manuales_router, api_externa as api_externa_router, rol as rol_router, horas_extra as horas_extra_router, tipos_empleado as tipos_empleado_router,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -43,11 +43,13 @@ async def lifespan(_: FastAPI):
 
 
 async def _tareas_programadas():
-    """Cada 10 minutos: sincroniza la rotación de turnos, envía el aviso semanal de los viernes y reintenta SharePoint."""
+    """Cada 10 minutos: sincroniza la rotación de turnos, envía el aviso semanal de los viernes, reintenta SharePoint y,
+    una vez al día, toma el jefe de cada persona del organigrama de Microsoft."""
     while True:
         try:
             await run_in_threadpool(rotacion.tarea_programada)
             await run_in_threadpool(sharepoint.procesar_pendientes)  # reintentos de SharePoint
+            await run_in_threadpool(organigrama.tarea_diaria)  # jefes desde el organigrama de Microsoft
         except Exception:  # noqa: BLE001 - la tarea nunca debe tumbar el servidor
             logging.getLogger("sip.tareas").exception("Error en tarea programada")
         await asyncio.sleep(600)
@@ -69,7 +71,7 @@ def _refrescar_config(forzar: bool = False):
         config_dinamica.refrescar(db, forzar=forzar)
 
 
-app = FastAPI(title="Vacaciones y Permisos", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="Vacaciones y Permisos", version="1.0.1", lifespan=lifespan)
 
 # CORS restringido a los orígenes configurados (FRONTEND_ORIGINS); se envían cookies, nunca "*".
 app.add_middleware(
@@ -87,8 +89,8 @@ flujos_aprobacion.activar()
 eventos_solicitud.activar()
 
 for r in (auth, sedes, politica, importar_router, usuarios, catalogos, vacaciones, permisos, calendario, equipo, configuracion, consultas, correo,
-          rotacion_router, bitacora_router, sharepoint_router, fotos_router, caseta_acceso_router, caseta_accesos_router, aprobacion_router, tipos_permiso_router, flujos_router,
-          incapacidades_router, caseta_router, caseta_registro_router, equipos_router, estimados_router, manuales_router, api_externa_router):
+          rotacion_router, bitacora_router, sharepoint_router, fotos_router, caseta_acceso_router, caseta_accesos_router, aprobacion_router, tipos_permiso_router, flujos_router, tipos_usuario_router,
+          incapacidades_router, cancelaciones_router, caseta_router, caseta_registro_router, equipos_router, estimados_router, manuales_router, api_externa_router, rol_router, tipos_empleado_router, horas_extra_router):
     app.include_router(r.router)
 
 

@@ -20,7 +20,9 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models import ROL_CASETA, DispositivoCaseta, Sede, Sesion, Usuario
-from ..security import ahora, auditar, crear_sesion, password_inutilizable, puede_usar_password, require_config
+from ..security import ahora, auditar, crear_sesion, password_inutilizable, puede_usar_password, require_permiso
+
+require_correo = require_permiso("configuracion.correo")  # Configuración → Correo y caseta
 from ..sedes import Alcance, alcance
 
 router = APIRouter(tags=["caseta acceso"])
@@ -157,7 +159,7 @@ def _config(db: Session, sede: Sede) -> dict:
 
 
 @router.get("/api/admin/caseta")
-def ver_config(db: Session = Depends(get_db), _=Depends(require_config), alc: Alcance = Depends(alcance)):
+def ver_config(db: Session = Depends(get_db), _=Depends(require_correo), alc: Alcance = Depends(alcance)):
     return _config(db, _sede(db, alc))
 
 
@@ -172,7 +174,7 @@ def _nomina_libre(db: Session, sede_id: int) -> str:
 
 @router.post("/api/admin/caseta/personal")
 def agregar_personal(data: PersonalIn, request: Request, db: Session = Depends(get_db),
-                     admin: Usuario = Depends(require_config), alc: Alcance = Depends(alcance)):
+                     admin: Usuario = Depends(require_correo), alc: Alcance = Depends(alcance)):
     sede = _sede(db, alc)
     nombre = " ".join(data.nombre.split())
     nomina = (data.numero_empleado or "").strip() or _nomina_libre(db, sede.id)
@@ -190,7 +192,7 @@ def agregar_personal(data: PersonalIn, request: Request, db: Session = Depends(g
 
 @router.put("/api/admin/caseta/personal/{usuario_id}")
 def editar_personal(usuario_id: int, data: PersonalEditIn, request: Request, db: Session = Depends(get_db),
-                    admin: Usuario = Depends(require_config), alc: Alcance = Depends(alcance)):
+                    admin: Usuario = Depends(require_correo), alc: Alcance = Depends(alcance)):
     sede = _sede(db, alc)
     u = db.get(Usuario, usuario_id)
     if not u or u.rol != ROL_CASETA or u.sede_id != sede.id:
@@ -208,7 +210,7 @@ def editar_personal(usuario_id: int, data: PersonalEditIn, request: Request, db:
 
 @router.post("/api/admin/caseta/dispositivos")
 def agregar_dispositivo(data: DispositivoIn, request: Request, db: Session = Depends(get_db),
-                        admin: Usuario = Depends(require_config), alc: Alcance = Depends(alcance)):
+                        admin: Usuario = Depends(require_correo), alc: Alcance = Depends(alcance)):
     sede = _sede(db, alc)
     d = DispositivoCaseta(sede_id=sede.id, nombre=" ".join(data.nombre.split()), creado=ahora(), creado_por_id=admin.id)
     codigo = _nuevo_codigo(d)
@@ -221,7 +223,7 @@ def agregar_dispositivo(data: DispositivoIn, request: Request, db: Session = Dep
 
 @router.post("/api/admin/caseta/dispositivos/{dispositivo_id}/codigo")
 def nuevo_codigo(dispositivo_id: int, request: Request, db: Session = Depends(get_db),
-                 admin: Usuario = Depends(require_config), alc: Alcance = Depends(alcance)):
+                 admin: Usuario = Depends(require_correo), alc: Alcance = Depends(alcance)):
     """Código nuevo para activar (o volver a activar) el dispositivo; el anterior deja de servir."""
     sede = _sede(db, alc)
     d = db.get(DispositivoCaseta, dispositivo_id)
@@ -235,7 +237,7 @@ def nuevo_codigo(dispositivo_id: int, request: Request, db: Session = Depends(ge
 
 @router.delete("/api/admin/caseta/dispositivos/{dispositivo_id}")
 def revocar_dispositivo(dispositivo_id: int, request: Request, db: Session = Depends(get_db),
-                        admin: Usuario = Depends(require_config), alc: Alcance = Depends(alcance)):
+                        admin: Usuario = Depends(require_correo), alc: Alcance = Depends(alcance)):
     """Quita la autorización: el dispositivo vuelve a pedir código y se cierran sus sesiones abiertas."""
     sede = _sede(db, alc)
     d = db.get(DispositivoCaseta, dispositivo_id)

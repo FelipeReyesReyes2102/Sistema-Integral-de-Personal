@@ -320,6 +320,18 @@ def reintentar(db: Session, notif: NotificacionCorreo):
         notif.asunto = asunto[:255]
         _registrar_y_enviar(db, notif, cfg, html_, texto)
         return
+    if notif.evento in ("permiso_por_aprobar", "vacaciones_por_aprobar"):  # aviso del paso de una cadena
+        from . import flujos
+        from .models import SOLICITADO as _SOL, SolicitudVacaciones
+        reg = db.get(SolicitudVacaciones, notif.vacaciones_id) if notif.vacaciones_id else notif.permiso
+        paso = flujos.actual(reg) if reg is not None and reg.estado == _SOL else None
+        if paso is None:
+            return
+        armar = flujos.mensaje_paso_vacaciones if notif.vacaciones_id else flujos.mensaje_paso
+        asunto, html_, texto = armar(reg, paso)
+        notif.asunto = asunto[:255]
+        _registrar_y_enviar(db, notif, cfg, html_, texto)
+        return
     if notif.evento == "retardo_registrado" and notif.permiso is not None:
         from .routers.caseta import destinatarios_retardo, mensaje_retardo
         asunto, html_, texto = mensaje_retardo(notif.permiso)

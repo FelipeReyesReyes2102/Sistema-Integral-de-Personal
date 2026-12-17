@@ -5,16 +5,19 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-from .. import correo, flujos, horarios, lotes, reglas, tipos_permiso
+from .. import cancelaciones, correo, flujos, horarios, lotes, reglas, tipos_permiso
 from ..database import get_db
 from ..models import (
     BORRADOR, CANCELADO, ESTADOS_ACTIVOS, PERMISO_CONSULTA_MEDICA, PERMISO_HOME_OFFICE, RECHAZADO, ROL_ADMIN,
     SOLICITADO, VALIDADO, Permiso, SolicitudVacaciones, Usuario,
 )
 from ..models import ROLES_ADMIN, es_admin, solicita_vacaciones  # noqa: F401
-from ..schemas import MotivoRechazoIn, PasoOut, PermisoIn, PermisoOut, RechazoIn, ValidarPermisoIn
+from ..schemas import CancelarIn, MotivoRechazoIn, PasoOut, PermisoIn, PermisoOut, RechazoIn, ValidarPermisoIn
 from ..security import get_current_user
-from ..sedes import Alcance, admin_permite, alcance, hoy_de
+from ..accesos import puede
+from ..sedes import Alcance, alcance, gestiona, hoy_de
+
+GH_SEDE = "aprobaciones.sede"  # ver, capturar y resolver los permisos de toda la sede (Configuración → Tipos de usuario)
 from ..services import (
     es_jefe_de,
     MOTIVO_MIN, aprobar, ciclo_de, empleado_visible, festivos_de, jornada_de, motivo_rechazo_obligatorio, puede_revisar,
@@ -41,12 +44,15 @@ def _out(p: Permiso) -> PermisoOut:
     o.aprobado_jefe_nombre = p.aprobado_jefe.nombre if p.aprobado_jefe else None
     if p.lote and p.lote == p.id:
         o.lote_fechas = lotes.fechas(db, p)
-    o.falta_gh = p.estado == SOLICITADO and p.aprobado_jefe_id is not None
+    o.falta_gh = p.estado == SOLICITADO and (p.aprobado_jefe_id is not None if not p.pasos else flujos.falta_gh(p))
+    if p.pasos and (j := flujos.aprobo_jefe(p)) is not None:
+        o.aprobado_jefe_nombre = j.nombre
     o.pasos = [PasoOut(orden=x.orden, etiqueta=x.etiqueta, estado=x.estado, comentario=x.comentario, canal=x.canal,
                        fecha=x.fecha, decidido_por_nombre=x.decidido_por.nombre if x.decidido_por else None,
                        aprobador_nombre=x.usuario.nombre if x.usuario else None) for x in p.pasos]
     paso = flujos.actual(p) if p.estado == SOLICITADO else None
     o.paso_actual = paso.etiqueta if paso else None
+    o.cancelacion_aprobador_nombre = p.cancelacion_aprobador.nombre if p.cancelacion_aprobador else None
     return o
 
 
@@ -66,7 +72,7 @@ def _por_dias(db: Session, data: PermisoIn, empleado: Usuario, actor: Usuario, e
     maximo = cfg.max_dias_solicitud or 31
     if (fin - data.fecha).days > maximo - 1:
         raise HTTPException(422, f"{cfg.nombre} puede solicitarse por máximo {maximo} días naturales a la vez.")
-    if not es_admin(actor) and data.fecha < hoy_de(empleado):
+    if not puede(actor, GH_SEDE) and data.fecha < hoy_de(empleado):
         raise HTTPException(422, f"No es posible solicitar {cfg.nombre.lower()} en fechas pasadas.")
     festivos = festivos_de(db, empleado, data.fecha, fin)
     if extremos := reglas.extremos_no_laborales(data.fecha, fin, ciclo_de(empleado), festivos):
@@ -122,7 +128,7 @@ def _validar(data: PermisoIn, empleado: Usuario, actor: Usuario) -> float:
     jornada = max(horario["horas"], empleado.turno.horas_jornada) if horario else jornada_de(empleado).horas_dia
     if horas > jornada:
         raise HTTPException(422, f"El permiso ({horas:g} h) excede la jornada de {jornada} h.")
-    if not es_admin(actor) and data.fecha < hoy_de(empleado) and data.tipo != PERMISO_CONSULTA_MEDICA:
+    if not puede(actor, GH_SEDE) and data.fecha < hoy_de(empleado) and data.tipo != PERMISO_CONSULTA_MEDICA:
         raise HTTPException(422, "No es posible registrar permisos en fechas pasadas.")
     return horas
 
@@ -132,7 +138,7 @@ def listar(estado: str | None = None, tipo: str | None = None, usuario_id: int |
            por_aprobar: bool = False, anio: int | None = None,
            db: Session = Depends(get_db), user: Usuario = Depends(get_current_user), alc: Alcance = Depends(alcance)):
     q = select(Permiso).order_by(Permiso.fecha.desc(), Permiso.hora_inicio.desc())
-    if todos and es_admin(user):
+    if todos and puede(user, GH_SEDE):
         q = q.where(Permiso.usuario_id.in_(select(Usuario.id).where(alc.filtro(Usuario.sede_id))))
     elif por_aprobar:
         # Las que me tocan como jefe o en el paso actual de su cadena (con estado "solicitado", solo las pendientes)
@@ -151,13 +157,15 @@ def listar(estado: str | None = None, tipo: str | None = None, usuario_id: int |
 def _empleado_para(db: Session, data: PermisoIn, user: Usuario) -> Usuario:
     empleado = user
     if data.usuario_id and data.usuario_id != user.id:
-        if not es_admin(user):
+        if not puede(user, GH_SEDE):
             raise HTTPException(403, "No autorizado")
         empleado = db.get(Usuario, data.usuario_id) or _404()
-        if not admin_permite(user, empleado.sede_id):
+        if not gestiona(user, empleado.sede_id, GH_SEDE):
             _404()
-    if not solicita_vacaciones(empleado):
-        raise HTTPException(403, "El médico de planta y el personal de caseta no solicitan permisos en el sistema.")
+    if not puede(empleado, "solicitudes.permisos"):
+        if not solicita_vacaciones(empleado):
+            raise HTTPException(403, "El médico de planta y el personal de caseta no solicitan permisos en el sistema.")
+        raise HTTPException(403, "Este tipo de usuario no puede pedir permisos ni home office en el sistema.")
     return empleado
 
 
@@ -228,15 +236,15 @@ def crear_varios(data: PermisoIn, db: Session = Depends(get_db), user: Usuario =
 
 def _obtener(db: Session, pid: int, user: Usuario) -> Permiso:
     p = db.get(Permiso, pid)
-    visible = p and (p.usuario_id == user.id or (es_admin(user) and admin_permite(user, p.usuario.sede_id))
-                     or p.aprobador_id == user.id or es_jefe_de(user, p.usuario) or flujos.participa(user, p))
+    visible = p and (p.usuario_id == user.id or gestiona(user, p.usuario.sede_id, GH_SEDE, "empleados.ver")
+                     or p.aprobador_id == user.id or es_jefe_de(user, p.usuario, ver=True) or flujos.participa(user, p))
     if not visible:
         _404()
     return p
 
 
 def _es_dueno_o_admin(p: Permiso, user: Usuario):
-    if p.usuario_id != user.id and not es_admin(user):
+    if p.usuario_id != user.id and not puede(user, GH_SEDE):
         raise HTTPException(403, "Solo el solicitante puede modificar este permiso")
 
 
@@ -280,7 +288,7 @@ def enviar(pid: int, db: Session = Depends(get_db), user: Usuario = Depends(get_
 def _sin_motivo(user: Usuario, alc: Alcance):
     """Accesos negados en Teams sin motivo que el usuario debe completar (los suyos; GH/administración, los de sus sedes)."""
     q = select(Permiso).where(Permiso.estado == RECHAZADO, Permiso.motivo_rechazo_pendiente.is_(True))
-    if es_admin(user):
+    if puede(user, GH_SEDE):
         return q.where((Permiso.revisado_por_id == user.id)
                        | Permiso.usuario_id.in_(select(Usuario.id).where(alc.filtro(Usuario.sede_id))))
     return q.where(Permiso.revisado_por_id == user.id)
@@ -326,10 +334,18 @@ def firma(pid: int, db: Session = Depends(get_db), user: Usuario = Depends(get_c
 
 
 @router.post("/{pid}/cancelar", response_model=PermisoOut)
-def cancelar(pid: int, tareas: BackgroundTasks, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
+def cancelar(pid: int, tareas: BackgroundTasks, data: CancelarIn | None = None, db: Session = Depends(get_db),
+             user: Usuario = Depends(get_current_user)):
     p = _obtener(db, pid, user)
-    if p.usuario_id == user.id or es_admin(user):
-        permitido = {BORRADOR, SOLICITADO} | ({VALIDADO} if es_admin(user) else set())
+    # Ya aprobado y propio: se pide la cancelación y la autoriza su aprobador (o un sustituto)
+    if p.usuario_id == user.id and p.estado == VALIDADO:
+        if (p.fecha_fin or p.fecha) < hoy_de(p.usuario):
+            raise HTTPException(400, "Este permiso ya pasó; ya no se puede cancelar")
+        cancelaciones.solicitar(db, p, user, data.aprobador_id if data else None, data.motivo if data else None)
+        db.commit()
+        return _out(p)
+    if p.usuario_id == user.id or puede(user, GH_SEDE):
+        permitido = {BORRADOR, SOLICITADO} | ({VALIDADO} if puede(user, GH_SEDE) else set())
     elif puede_revisar(user, p):
         permitido = {VALIDADO}
     else:
@@ -357,6 +373,8 @@ def eliminar(pid: int, db: Session = Depends(get_db), user: Usuario = Depends(ge
 def _revisable(db: Session, pid: int, user: Usuario) -> Permiso:
     p = _obtener(db, pid, user)
     if not puede_revisar(user, p):
+        if p.pasos and p.estado == SOLICITADO:
+            flujos.no_le_toca(p, user, flujos.actual(p))  # p. ej. «Ya la aprobaste; falta: GH de la sede.»
         raise HTTPException(403, "Este permiso no te toca aprobarlo (o ya lo aprobaste y sigue en otro paso).")
     if p.estado != SOLICITADO:
         raise HTTPException(400, "Solo se pueden revisar permisos pendientes")

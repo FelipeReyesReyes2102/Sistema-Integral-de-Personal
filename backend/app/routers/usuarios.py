@@ -6,23 +6,25 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..departamentos import normalizar as normalizar_departamento
-from .. import fotos, microsoft
+from .. import fotos, microsoft, rotacion
 from ..config import settings
 from ..database import get_db
 from ..models import (
     ROL_ADMIN, ROL_GERENCIA_GH, ROL_OFICINA, ROL_PLANTA, ROL_SUPERADMIN, AdminSede, Grupo, PeriodoVacaciones, Sede,
-    TipoJornada, Turno, Usuario, es_admin,
+    Subgrupo, TipoEmpleado, TipoJornada, TipoUsuario, Turno, Usuario,
 )
 from ..correo import EMAIL
 from ..schemas import AjustePeriodo, EmpleadoMicrosoftOut, PeriodoOut, RegistrarJefeIn, UsuarioIn, UsuarioOut
 from ..security import (
     ahora, asignar_password_temporal, auditar, get_current_user, hash_password, limpiar_sesiones_de,
-    password_inutilizable, puede_usar_password, require_admin, require_config,
+    password_inutilizable, puede_usar_password, require_permiso,
 )
-from ..sedes import Alcance, admin_permite, alcance, crear_jornadas_base, jornada_por_defecto, sede_por_ubicacion
+from .. import accesos
+from ..accesos import puede
+from ..sedes import Alcance, alcance, crear_jornadas_base, crear_tipos_empleado, en_alcance, jornada_por_defecto, sede_por_ubicacion
 from ..services import (
     asignar_dias_disponibles, empleado_visible, puede_aprobar, puede_aprobar_a, saldo_periodo, sincronizar_periodos,
     usuario_out,
@@ -31,11 +33,18 @@ from ..services import (
 TELEFONO = re.compile(r"^\+?[0-9 ()\-]{7,30}$")
 router = APIRouter(prefix="/api", tags=["usuarios"])
 
+# Funciones de Empleados (Configuración → Tipos de usuario). Pasada la función, las sedes se revisan con `en_alcance`.
+require_admin = require_permiso("empleados.editar")
+require_importar = require_permiso("empleados.importar")
+# La lista también la usa quien arma los grupos de planta (sin datos personales ni saldo)
+require_lista = require_permiso("empleados.ver", "configuracion.grupos")
+
 
 @router.get("/usuarios", response_model=list[UsuarioOut])
-def listar(q: str | None = None, rol: str | None = None, grupo_id: int | None = None,
-           activos: bool | None = None, db: Session = Depends(get_db), actor: Usuario = Depends(require_config),
-           alc: Alcance = Depends(alcance)):
+def listar(q: str | None = None, rol: str | None = None, grupo_id: int | None = None, subgrupo_id: int | None = None,
+           activos: bool | None = None, saldo: bool = True, db: Session = Depends(get_db),
+           actor: Usuario = Depends(require_lista), alc: Alcance = Depends(alcance)):
+    """Con `saldo=false` no calcula los días de vacaciones de cada uno (mucho más rápido; p. ej. el detalle de un grupo)."""
     stmt = select(Usuario).where(alc.filtro(Usuario.sede_id)).order_by(Usuario.nombre)
     if q:
         like = f"%{q}%"
@@ -45,11 +54,16 @@ def listar(q: str | None = None, rol: str | None = None, grupo_id: int | None = 
         stmt = stmt.where(Usuario.rol == rol)
     if grupo_id:
         stmt = stmt.where(Usuario.grupo_id == grupo_id)
+    if subgrupo_id:  # integrantes de un área (Configuración → Áreas)
+        stmt = stmt.where(Usuario.subgrupo_id == subgrupo_id)
     if activos is not None:
         stmt = stmt.where(Usuario.activo == activos)
-    if not es_admin(actor):  # Administrador: solo lo necesario para armar grupos, sin datos personales ni saldo
+    if not puede(actor, "empleados.ver"):  # p. ej. Administrador: solo lo necesario para armar grupos, sin datos personales ni saldo
         return [_basico(u) for u in db.scalars(stmt)]
-    return [_con_saldo(db, u) for u in db.scalars(stmt)]
+    if not saldo:
+        return [usuario_out(u) for u in db.scalars(stmt)]
+    # Los periodos de todos en una sola consulta (antes, una por persona)
+    return [_con_saldo(db, u) for u in db.scalars(stmt.options(selectinload(Usuario.periodos)))]
 
 
 def _basico(u: Usuario) -> UsuarioOut:
@@ -61,15 +75,24 @@ def _basico(u: Usuario) -> UsuarioOut:
 
 
 def _con_saldo(db: Session, u: Usuario) -> UsuarioOut:
-    """Datos del empleado con sus días de vacaciones disponibles (periodos vigentes)."""
+    """Datos del empleado con sus días de vacaciones disponibles (periodos vigentes). Si está inactivo: los días
+    que le quedaron el día de su baja."""
     out = usuario_out(u)
-    vigentes = [s for s in (saldo_periodo(db, p) for p in sincronizar_periodos(db, u)) if s.vigente]
+    corte = u.fecha_baja if not u.activo else None
+    # Solo se calcula el saldo de los periodos vigentes a esa fecha (mismo criterio que PeriodoOut.vigente): los
+    # vencidos o futuros no se suman y calcularlos costaba dos consultas por periodo
+    al = corte or date.today()
+    vigentes = [s for s in (saldo_periodo(db, p, hoy=corte) for p in sincronizar_periodos(db, u)
+                            if p.fecha_inicio <= al <= p.fecha_vencimiento) if s.vigente]
     out.saldo_dias = round(sum(s.dias_disponible for s in vigentes), 2)
-    out.saldo_detalle = " · ".join(f"{s.nombre}: {s.dias_disponible:g} d" for s in reversed(vigentes)) or None
+    out.saldo_horas = round(sum(s.horas_disponible for s in vigentes), 2)
+    out.saldo_detalle = " · ".join(f"{s.nombre}: {s.horas_disponible:g} h" if out.saldo_en_horas
+                                   else f"{s.nombre}: {s.dias_disponible:g} d" for s in reversed(vigentes)) or None
     # Días del periodo anterior que todavía no se usan: se pierden al vencer
-    anteriores = [s for s in vigentes[:-1] if s.dias_disponible > 0]
+    anteriores = [s for s in vigentes[:-1] if s.dias_disponible > 0] if u.activo else []
     if anteriores:
         out.dias_por_vencer, out.fecha_por_vencer = anteriores[0].dias_disponible, anteriores[0].fecha_vencimiento
+        out.horas_por_vencer = anteriores[0].horas_disponible
     return out
 
 
@@ -86,7 +109,7 @@ def buscar_en_microsoft(email: str, request: Request, db: Session = Depends(get_
     out = EmpleadoMicrosoftOut(**datos)
     # Solo se sugiere una sede existente: buscar no crea sedes (una ubicación distinta en Microsoft creaba sedes de más)
     sede = sede_por_ubicacion(db, datos.get("ubicacion"))
-    if sede is not None and alc.permite(sede.id) or (sede is not None and admin_permite(admin, sede.id)):
+    if sede is not None and alc.permite(sede.id) or (sede is not None and en_alcance(admin, sede.id)):
         out.sede_id, out.sede_nombre = sede.id, sede.nombre
     elif sede is not None:
         out.sede_nombre = sede.nombre  # existe, pero no es una sede que este administrador maneje
@@ -117,6 +140,30 @@ def _turno_oficina(db: Session, sede_id: int | None) -> int | None:
     ids = db.scalars(select(Turno.id).where(Turno.activo.is_(True), Turno.horas_jornada == 8,
                                             Turno.sede_id == sede_id)).all()
     return ids[0] if len(ids) == 1 else None
+
+
+@router.post("/usuarios/organigrama")
+def sincronizar_organigrama(aplicar: bool = False, db: Session = Depends(get_db),
+                            admin: Usuario = Depends(require_importar)):
+    """Jefe de cada persona desde el organigrama de Microsoft. Sin `aplicar` solo dice qué cambiaría; con `aplicar`,
+    guarda los cambios. Los operarios sin cuenta de Microsoft no se tocan. `diario` dice si además se aplica solo
+    cada día (apagado hasta que se activa)."""
+    from .. import organigrama
+    if not settings.graph_configurado:
+        raise HTTPException(400, "La consulta a Microsoft no está configurada.")
+    try:
+        res = organigrama.sincronizar(db, aplicar=aplicar, actor_id=admin.id)
+    except microsoft.ErrorMicrosoft as e:
+        raise HTTPException(e.status, e.mensaje)
+    res["diario"] = organigrama.diario_activo(db)
+    return res
+
+
+@router.post("/usuarios/organigrama/diario")
+def organigrama_diario(activo: bool, db: Session = Depends(get_db), admin: Usuario = Depends(require_importar)):
+    """Activa o apaga la corrida automática de cada día del organigrama de Microsoft."""
+    from .. import organigrama
+    return {"diario": organigrama.poner_diario(db, activo, actor_id=admin.id)}
 
 
 @router.post("/usuarios/microsoft/registrar-jefe", response_model=UsuarioOut)
@@ -191,8 +238,15 @@ def foto(usuario_id: int, db: Session = Depends(get_db), _=Depends(get_current_u
 
 @router.get("/usuarios/{usuario_id}", response_model=UsuarioOut)
 def obtener(usuario_id: int, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
-    """Administrador: cualquiera. Jefe: solo su personal a cargo."""
-    return usuario_out(empleado_visible(db, user, usuario_id))
+    """Quien ve empleados (o aprueba los de la sede): cualquiera de sus sedes. Jefe: solo su personal a cargo."""
+    u = empleado_visible(db, user, usuario_id)
+    out = usuario_out(u)
+    if u.grupo is not None:  # su grupo y el turno que tiene hoy según el rol (solo en la ficha: en listas costaría una consulta por persona)
+        from ..rotacion import turno_efectivo
+        out.grupo_color = u.grupo.color
+        t = turno_efectivo(db, u, date.today())
+        out.turno_hoy = f"{t.nombre} {t.hora_entrada.strftime('%H:%M')}–{t.hora_salida.strftime('%H:%M')}" if t else None
+    return out
 
 
 @router.post("/usuarios", response_model=UsuarioOut, status_code=201)
@@ -203,6 +257,8 @@ def crear(data: UsuarioIn, request: Request, db: Session = Depends(get_db), admi
     _validar_sede(db, admin, data.sede_id)
     _validar_jefe(db, data.jefe_id, None, data.sede_id)
     _validar_catalogos(db, data)
+    _no_escalar(db, admin, None, data)
+    _turno_del_grupo(db, data)
     valores = _limpiar(data)
     u = Usuario(**valores, password_hash=password_inutilizable())
     temporal = None
@@ -211,6 +267,7 @@ def crear(data: UsuarioIn, request: Request, db: Session = Depends(get_db), admi
     elif puede_usar_password(u):
         temporal = asignar_password_temporal(u)  # 6 dígitos aleatorios; se cambia al primer inicio de sesión
     _aplicar_foto(u, data)
+    _ligar_area(db, u)
     db.add(u)
     _commit(db)
     _guardar_sedes_admin(db, admin, u, data.sedes_admin)
@@ -243,6 +300,8 @@ def restablecer_password(usuario_id: int, request: Request, db: Session = Depend
         raise HTTPException(403, "Solo un super administrador puede restablecer la contraseña de otro super administrador.")
     if u.id == admin.id:
         raise HTTPException(400, "Para tu propia contraseña usa la opción Contraseña del menú.")
+    if _cuenta_superior(admin, u):
+        raise HTTPException(403, "No puedes restablecer la contraseña de alguien con permisos que tú no tienes.")
     temporal = asignar_password_temporal(u)
     limpiar_sesiones_de(db, u.id)
     auditar(db, "password_restablecida", usuario_id=u.id, actor_id=admin.id, request=request)
@@ -268,12 +327,13 @@ def restablecer_varios(data: RestablecerVariosIn, request: Request, db: Session 
     resultados, omitidos = [], []
     for uid in dict.fromkeys(data.usuario_ids):
         u = db.get(Usuario, uid)
-        if not u or not admin_permite(admin, u.sede_id):
+        if not u or not en_alcance(admin, u.sede_id):
             omitidos.append({"usuario_id": uid, "nombre": None, "motivo": "No encontrado en tus sedes"})
             continue
         motivo = ("Es tu propia cuenta: usa la opción Contraseña del menú" if u.id == admin.id
                   else "Solo un super administrador puede restablecer a otro super administrador"
                   if u.rol == ROL_SUPERADMIN and admin.rol != ROL_SUPERADMIN
+                  else "Tiene permisos que tú no tienes" if _cuenta_superior(admin, u)
                   else "Está desactivado" if not u.activo
                   else "Su tipo de usuario entra solo con Microsoft" if not puede_usar_password(u) else None)
         if motivo:
@@ -314,19 +374,31 @@ def editar(usuario_id: int, data: UsuarioIn, request: Request, db: Session = Dep
         if data.grupo_id and (g := db.get(Grupo, data.grupo_id)) and g.sede_id != data.sede_id:
             data.grupo_id = None
     _validar_jefe(db, data.jefe_id, u.id, data.sede_id)
-    _validar_catalogos(db, data)
+    _validar_catalogos(db, data, u)
+    _no_escalar(db, admin, u, data)
+    if data.password and _cuenta_superior(admin, u):
+        raise HTTPException(403, "No puedes cambiar la contraseña de alguien con permisos que tú no tienes.")
+    _turno_del_grupo(db, data, u.id)
     estaba_activo = u.activo
+    antes = (u.departamento, u.rol, u.sede_id)
     valores = _limpiar(data)
     if not data.microsoft_oid:
         valores.pop("microsoft_oid", None)  # no desvincular por omisión
     for k, v in valores.items():
         setattr(u, k, v)
+    # El área se vuelve a calcular solo si cambió su departamento, su tipo o su sede: a quien sacaron de un área no
+    # se le regresa sola al corregirle otro dato (p. ej. el teléfono)
+    if (u.departamento, u.rol, u.sede_id) != antes:
+        _ligar_area(db, u)
     if data.password:  # contraseña indicada por el administrador: se debe cambiar al entrar
         u.password_hash, u.debe_cambiar_password = hash_password(data.password), True
         u.password_temporal_expira = None
     quitada = _aplicar_foto(u, data)
     if estaba_activo and not u.activo:
+        u.fecha_baja = date.today()
         limpiar_sesiones_de(db, u.id)
+    elif u.activo:
+        u.fecha_baja = None
     if u.sede_id != sede_anterior:
         # Su personal a cargo se queda en la sede anterior: deja de reportarle
         for sub in db.scalars(select(Usuario).where(Usuario.jefe_id == u.id, Usuario.sede_id != u.sede_id)):
@@ -350,13 +422,135 @@ def editar(usuario_id: int, data: UsuarioIn, request: Request, db: Session = Dep
     return usuario_out(u)
 
 
+def _area_de(db: Session, data: UsuarioIn) -> int | None:
+    """Área que tendrá (su departamento, si es un área de su sede), para tomar el turno de su área en el grupo."""
+    if not data.departamento or not data.sede_id:
+        return None
+    return db.scalar(select(Subgrupo.id).where(Subgrupo.sede_id == data.sede_id, Subgrupo.nombre == data.departamento))
+
+
+def _turno_del_grupo(db: Session, data: UsuarioIn, usuario_id: int | None = None) -> None:
+    """Si va en un grupo que tiene horario, su turno es el del grupo (no se elige)."""
+    if data.rol == ROL_PLANTA and data.grupo_id and (g := db.get(Grupo, data.grupo_id)):
+        if tid := rotacion.turno_grupo(db, g, excepto=usuario_id, subgrupo_id=_area_de(db, data)):
+            data.turno_id = tid
+
+
+def _ligar_area(db: Session, u: Usuario) -> None:
+    """El departamento de una persona de planta decide su área: si es un área de su sede, entra a ella; si no, sale."""
+    sg = None
+    if u.rol == ROL_PLANTA and u.departamento and u.sede_id:
+        sg = db.scalar(select(Subgrupo).where(Subgrupo.sede_id == u.sede_id, Subgrupo.nombre == u.departamento))
+    u.subgrupo_id = sg.id if sg else None
+
+
+class AsignacionIn(BaseModel):
+    """Cambio rápido desde la ficha del empleado: solo los campos que se envían (null quita el valor)."""
+    turno_id: int | None = None
+    grupo_id: int | None = None
+    jefe_id: int | None = None
+    tipo_jornada_id: int | None = None
+    subgrupo_id: int | None = None  # área; también cambia su departamento
+    # Administrativo: jornada de lunes a viernes; operaciones: según el rol de su grupo (como en el alta)
+    tipo_empleado_id: int | None = None
+    activo: bool | None = None  # True: reactivar (para desactivar está DELETE)
+
+
+@router.post("/usuarios/{usuario_id}/asignar", response_model=UsuarioOut)
+def asignar(usuario_id: int, data: AsignacionIn, request: Request, db: Session = Depends(get_db),
+            admin: Usuario = Depends(require_admin)):
+    """Turno, grupo, jefe directo o jornada de un empleado, o reactivarlo, sin abrir todo su formulario."""
+    u = _de_mis_sedes(db, admin, usuario_id)
+    if data.activo:  # reactivar a un super administrador solo lo hace otro super administrador
+        _proteger_superadmin(db, admin, u, desactivar=True)
+    cambios = []
+    campos = data.model_fields_set
+    if "turno_id" in campos:
+        t = db.get(Turno, data.turno_id) if data.turno_id else None
+        if data.turno_id and (not t or t.sede_id != u.sede_id):
+            raise HTTPException(422, "El turno seleccionado pertenece a otra sede.")
+        if u.grupo and "grupo_id" not in campos and (del_grupo := rotacion.turno_grupo(db, u.grupo, excepto=u.id, subgrupo_id=u.subgrupo_id)) \
+                and del_grupo != data.turno_id:
+            raise HTTPException(422, f"Su turno lo da su grupo ({u.grupo.nombre}). Cámbialo de grupo o ajusta el rol.")
+        u.turno_id = data.turno_id
+        cambios.append(f"turno: {t.nombre if t else 'sin turno'}")
+    if "grupo_id" in campos:
+        g = db.get(Grupo, data.grupo_id) if data.grupo_id else None
+        if data.grupo_id and (not g or g.sede_id != u.sede_id):
+            raise HTTPException(422, "El grupo seleccionado pertenece a otra sede.")
+        if g and u.rol != ROL_PLANTA:
+            raise HTTPException(422, "Solo el personal de planta va en un grupo.")
+        u.grupo_id = data.grupo_id
+        cambios.append(f"grupo: {g.nombre if g else 'sin grupo'}")
+        if g and (tid := rotacion.turno_grupo(db, g, excepto=u.id, subgrupo_id=u.subgrupo_id)) and tid != u.turno_id:
+            u.turno_id = tid  # toma el horario que tiene el grupo
+            cambios.append(f"turno: {db.get(Turno, tid).nombre}")
+    if "subgrupo_id" in campos:
+        sg = db.get(Subgrupo, data.subgrupo_id) if data.subgrupo_id else None
+        if data.subgrupo_id and (not sg or sg.sede_id != u.sede_id):
+            raise HTTPException(422, "El área seleccionada pertenece a otra sede.")
+        if sg and u.rol != ROL_PLANTA:
+            raise HTTPException(422, "Solo el personal de planta va en un área.")
+        u.subgrupo_id = sg.id if sg else None
+        if sg:
+            u.departamento = sg.nombre
+        cambios.append(f"área: {sg.nombre if sg else 'sin área'}")
+        # Su área en el grupo puede tener su propio rol de turnos
+        if u.grupo and (tid := rotacion.turno_grupo(db, u.grupo, excepto=u.id, subgrupo_id=u.subgrupo_id)) and tid != u.turno_id:
+            u.turno_id = tid
+            cambios.append(f"turno: {db.get(Turno, tid).nombre}")
+    if "jefe_id" in campos:
+        _validar_jefe(db, data.jefe_id, u.id, u.sede_id)
+        u.jefe_id = data.jefe_id
+        cambios.append(f"jefe: {db.get(Usuario, data.jefe_id).nombre if data.jefe_id else 'sin jefe'}")
+    if data.tipo_empleado_id:
+        tipo = db.get(TipoEmpleado, data.tipo_empleado_id)
+        if not tipo or tipo.sede_id != u.sede_id or not tipo.activo:
+            raise HTTPException(422, "Elige un tipo de empleado activo de su sede.")
+        u.tipo_empleado_id = tipo.id
+        ciclo = tipo.operativo
+        actual = db.get(Turno, u.turno_id) if u.turno_id else None
+        # Operaciones (planta): cualquier turno activo; si no tiene, el de su grupo o uno variable.
+        # Administrativo: un turno fijo (p. ej. Oficina)
+        if not (actual and actual.activo and (ciclo or actual.fijo)):
+            tid = rotacion.turno_grupo(db, u.grupo, excepto=u.id, subgrupo_id=u.subgrupo_id) if ciclo and u.grupo else None
+            t = db.get(Turno, tid) if tid else db.scalar(
+                select(Turno).where(Turno.sede_id == u.sede_id, Turno.activo.is_(True), Turno.fijo.is_(not ciclo))
+                .order_by(Turno.id))
+            if t is None:
+                raise HTTPException(422, f"La sede no tiene un turno {'variable' if ciclo else 'fijo'} para ese tipo de empleado.")
+            u.turno_id = t.id
+            cambios.append(f"turno: {t.nombre}")
+        if not u.tipo_usuario_id and u.rol in (ROL_OFICINA, ROL_PLANTA):
+            u.rol = ROL_PLANTA if ciclo else ROL_OFICINA
+        if u.rol != ROL_PLANTA:  # grupos y áreas solo son de planta
+            u.grupo_id = u.subgrupo_id = None
+        cambios.append(f"tipo de empleado: {tipo.nombre}")
+    if "tipo_jornada_id" in campos:
+        j = db.get(TipoJornada, data.tipo_jornada_id) if data.tipo_jornada_id else None
+        if not j or j.sede_id != u.sede_id:
+            raise HTTPException(422, "Elige una jornada de su sede.")
+        u.tipo_jornada_id = j.id
+        cambios.append(f"jornada: {j.nombre}")
+    if data.activo and not u.activo:
+        u.activo, u.fecha_baja = True, None
+        cambios.append("reactivado")
+    if cambios:
+        auditar(db, "usuario_editado", usuario_id=u.id, actor_id=admin.id, detalle=" · ".join(cambios), request=request)
+        _commit(db)
+        db.refresh(u)
+        if "tipo_jornada_id" in campos or "turno_id" in campos or data.tipo_empleado_id or "reactivado" in cambios                 or any(c.startswith("turno:") for c in cambios):
+            sincronizar_periodos(db, u)
+    return usuario_out(u)
+
+
 @router.delete("/usuarios/{usuario_id}", status_code=204)
 def desactivar(usuario_id: int, request: Request, db: Session = Depends(get_db), admin: Usuario = Depends(require_admin)):
     u = _de_mis_sedes(db, admin, usuario_id)
     if u.id == admin.id:
         raise HTTPException(400, "No puedes desactivar tu propio usuario")
     _proteger_superadmin(db, admin, u, desactivar=True)
-    u.activo = False
+    u.activo, u.fecha_baja = False, date.today()
     limpiar_sesiones_de(db, u.id)  # cierra sus sesiones abiertas
     auditar(db, "usuario_desactivado", usuario_id=u.id, actor_id=admin.id, request=request)
     db.commit()
@@ -374,7 +568,7 @@ def periodos(usuario_id: int | None = None, db: Session = Depends(get_db), user:
 def ajustar_periodo(periodo_id: int, data: AjustePeriodo, db: Session = Depends(get_db),
                     admin: Usuario = Depends(require_admin)):
     p = db.get(PeriodoVacaciones, periodo_id)
-    if not p or not admin_permite(admin, p.usuario.sede_id):
+    if not p or not en_alcance(admin, p.usuario.sede_id):
         raise HTTPException(404, "Periodo no encontrado")
     p.ajuste_horas = data.ajuste_horas
     p.nota_ajuste = data.nota_ajuste
@@ -418,6 +612,33 @@ def _proteger_superadmin(db: Session, actor: Usuario, objetivo: Usuario | None, 
                 raise HTTPException(400, "Debe existir al menos un super administrador activo.")
 
 
+def _funciones_del_tipo(db: Session, rol: str | None, tipo_usuario_id: int | None) -> set[str]:
+    """Funciones que tendría una persona con ese rol / tipo de usuario (sin sus casillas personales)."""
+    if rol == ROL_SUPERADMIN:
+        return set(accesos.DEL_SUPERADMIN)
+    tipo = db.get(TipoUsuario, tipo_usuario_id) if tipo_usuario_id else db.scalar(select(TipoUsuario).where(TipoUsuario.clave == rol, TipoUsuario.sistema.is_(True)))
+    return accesos.leer(tipo.permisos) if tipo is not None else set(accesos.PERMISOS_INICIALES.get(rol, set()))
+
+
+def _cuenta_superior(actor: Usuario, objetivo: Usuario) -> bool:
+    """¿El empleado tiene funciones que quien lo edita no tiene? Entonces no se le puede poner contraseña (así un tipo
+    de usuario con «Editar empleados» no puede tomar la cuenta de alguien de GH). La información clínica no cuenta."""
+    return actor.rol != ROL_SUPERADMIN and bool(accesos.permisos(objetivo) - accesos.permisos(actor) - accesos.CLINICAS)
+
+
+def _no_escalar(db: Session, actor: Usuario, objetivo: Usuario | None, data: UsuarioIn):
+    """Quien da de alta o edita empleados no puede asignar un tipo de usuario con funciones que él no tiene (así,
+    dar «Editar empleados» a un tipo no permite volverse GH). La información clínica no cuenta: depende de la casilla
+    personal y GH siempre ha podido dar de alta al médico de planta."""
+    if actor.rol == ROL_SUPERADMIN:
+        return
+    if objetivo is not None and (objetivo.rol, objetivo.tipo_usuario_id) == (data.rol, data.tipo_usuario_id):
+        return  # no cambia su tipo de usuario
+    extra = _funciones_del_tipo(db, data.rol, data.tipo_usuario_id) - accesos.permisos(actor) - accesos.CLINICAS
+    if extra:
+        raise HTTPException(403, "No puedes asignar un tipo de usuario con permisos que tú no tienes.")
+
+
 def _validar_jefe(db: Session, jefe_id: int | None, usuario_id: int | None, sede_id: int | None):
     if not jefe_id:
         return
@@ -434,27 +655,42 @@ def _validar_sede(db: Session, admin: Usuario, sede_id: int | None):
     sede = db.get(Sede, sede_id) if sede_id else None
     if sede is None:
         raise HTTPException(422, "Selecciona la sede del empleado.")
-    if not admin_permite(admin, sede.id):
+    if not en_alcance(admin, sede.id):
         raise HTTPException(403, "No puedes registrar empleados en esa sede.")
     if not sede.activa:
         raise HTTPException(422, f"La sede {sede.nombre} está inactiva.")
 
 
-def _validar_catalogos(db: Session, data: UsuarioIn):
+def _validar_catalogos(db: Session, data: UsuarioIn, actual: Usuario | None = None):
     """El turno, el grupo y la jornada deben ser de la sede del empleado."""
+    # Tipo de usuario creado por GH: la persona se comporta como el tipo del sistema en el que se basa
+    if data.tipo_usuario_id:
+        tipo = db.get(TipoUsuario, data.tipo_usuario_id)
+        if not tipo or tipo.sistema:
+            data.tipo_usuario_id = None
+        else:
+            data.rol = tipo.base
     if data.tipo_jornada_id and (j := db.get(TipoJornada, data.tipo_jornada_id)) and j.sede_id != data.sede_id:
         data.tipo_jornada_id = None
     if not data.tipo_jornada_id:
         data.tipo_jornada_id = jornada_por_defecto(db, data.sede_id, data.rol)
     if data.turno_id and (t := db.get(Turno, data.turno_id)) and t.sede_id != data.sede_id:
         raise HTTPException(422, "El turno seleccionado pertenece a otra sede.")
+    if data.tipo_empleado_id and (te := db.get(TipoEmpleado, data.tipo_empleado_id)) and te.sede_id != data.sede_id:
+        data.tipo_empleado_id = None
+    if not data.tipo_empleado_id and actual and actual.tipo_empleado_id and actual.sede_id == data.sede_id:
+        data.tipo_empleado_id = actual.tipo_empleado_id  # al editar sin indicarlo se conserva
+    if not data.tipo_empleado_id and data.rol in (ROL_OFICINA, ROL_PLANTA) and (sede := db.get(Sede, data.sede_id)):
+        crear_tipos_empleado(db, sede)
+        clave = "operaciones" if data.rol == ROL_PLANTA else "administrativo"
+        data.tipo_empleado_id = next((x.id for x in sede.tipos_empleado if x.clave == clave), None)
     if data.grupo_id and (g := db.get(Grupo, data.grupo_id)) and g.sede_id != data.sede_id:
         raise HTTPException(422, "El grupo seleccionado pertenece a otra sede.")
 
 
 def _de_mis_sedes(db: Session, admin: Usuario, usuario_id: int) -> Usuario:
     u = db.get(Usuario, usuario_id)
-    if not u or not admin_permite(admin, u.sede_id):
+    if not u or not en_alcance(admin, u.sede_id):
         raise HTTPException(404, "Usuario no encontrado")
     return u
 

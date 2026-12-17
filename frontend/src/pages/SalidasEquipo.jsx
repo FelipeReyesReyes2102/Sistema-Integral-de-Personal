@@ -4,6 +4,7 @@ import { api } from '../api'
 import FormatoEquipo from '../components/FormatoEquipo'
 import SalidaEquipoModal from '../components/SalidaEquipoModal'
 import TablaSalidas from '../components/TablaSalidas'
+import { confirmar, avisar } from '../components/Dialogos'
 
 /** Mis salidas de equipo de cómputo (formato F-630-03). */
 export default function SalidasEquipo() {
@@ -14,12 +15,12 @@ export default function SalidasEquipo() {
   useEffect(() => { cargar() }, [])
 
   async function accion(ruta, metodo, pregunta) {
-    if (pregunta && !window.confirm(pregunta)) return
+    if (pregunta && !await confirmar(pregunta, { peligro: true })) return
     try {
       await api(ruta, { method: metodo })
       cargar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 

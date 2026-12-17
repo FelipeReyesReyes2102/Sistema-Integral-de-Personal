@@ -7,7 +7,9 @@ from .. import tipos_permiso as tp
 from ..database import get_db
 from ..models import FlujoAprobacion, Permiso, Sede, TipoPermisoSede, Usuario
 from ..schemas import TipoPermisoIn, TipoPermisoOut
-from ..security import get_current_user, require_config
+from ..security import get_current_user, require_permiso
+
+require_config = require_permiso("configuracion.permisos")  # Configuración → Tipos de permiso y flujos
 from ..sedes import Alcance, alcance
 
 router = APIRouter(prefix="/api", tags=["tipos de permiso"])
@@ -17,7 +19,12 @@ def _out(db: Session, t: TipoPermisoSede) -> TipoPermisoOut:
     o = TipoPermisoOut.model_validate(t)
     o.en_uso = db.scalar(select(func.count(Permiso.id)).join(Usuario, Usuario.id == Permiso.usuario_id)
                          .where(Permiso.tipo == t.clave, Usuario.sede_id == t.sede_id)) or 0
-    f = db.get(FlujoAprobacion, t.flujo_id) if t.flujo_id else None
+    from .. import flujos
+    if t.clave == flujos.HOME_OFFICE:  # lo aprueba el flujo de su proceso (Configuración → Flujos de aprobación)
+        f = flujos.flujo_de_proceso(db, t.sede_id, flujos.HOME_OFFICE)
+        o.flujo_proceso = True
+    else:
+        f = db.get(FlujoAprobacion, t.flujo_id) if t.flujo_id else None
     o.flujo_nombre = f.nombre if f else None
     return o
 
@@ -29,6 +36,8 @@ def _validar(data: TipoPermisoIn, db: Session | None = None, sede_id: int | None
         f = db.get(FlujoAprobacion, data.flujo_id) if db is not None else None
         if f is None or f.sede_id != sede_id:
             raise HTTPException(422, "Elige un flujo de aprobación de esta sede.")
+        if f.proceso:
+            raise HTTPException(422, f"«{f.nombre}» es el flujo de un proceso; elige otro o crea uno nuevo.")
 
 
 def _del_alcance(db: Session, tid: int, alc: Alcance) -> TipoPermisoSede:

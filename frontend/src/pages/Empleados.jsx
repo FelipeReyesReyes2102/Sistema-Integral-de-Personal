@@ -1,18 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Briefcase, CalendarDays, Cloud, Copy, Download, FileSpreadsheet, IdCard, KeyRound, Pencil, Plus, QrCode, Scale, Search, ShieldCheck, UserPlus, UserRound, UserX } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Briefcase, CalendarDays, ChevronRight, CircleCheck, Clock, Cloud, Copy, Download, FileSpreadsheet, Hourglass, IdCard, KeyRound, Layers, Network, Pencil, Plus, QrCode, RefreshCw, Scale, Search, ShieldCheck, SlidersHorizontal, TriangleAlert, UserCheck, UserPlus, UserRound, UserX, Users, X } from 'lucide-react'
 import { api, sedeActiva } from '../api'
 import Avatar from '../components/Avatar'
+import FotoEmpleado from '../components/FotoEmpleado'
 import Modal from '../components/Modal'
 import ImportarEmpleados from '../components/ImportarEmpleados'
 import QrEmpleado from '../components/QrEmpleado'
 import TarjetasEmpleados from '../components/TarjetasEmpleados'
-import { ROLES, SALIDAS_EQUIPO, esSuperAdmin, fmtFecha, num } from '../utils'
+import IconoCategoria from '../components/IconoCategoria'
+import SincronizarOrganigrama from '../components/SincronizarOrganigrama'
+import { ROLES, cantSaldo, esSuperAdmin, fmtFecha, num, puede } from '../utils'
 import { useAuth } from '../auth'
+import { confirmar, avisar, preguntar } from '../components/Dialogos'
 
 const VACIO = {
-  numero_empleado: '', nombre: '', sede_id: '', sedes_admin: [], tipo_jornada_id: '', email: '', email_personal: '', rol: 'oficina', fecha_ingreso: '', fecha_nacimiento: '', puesto: '', departamento: '',
-  turno_id: '', grupo_id: '', jefe_id: '', es_jefe: false, puede_consultas: false, puede_ti: false, activo: true, password: '', microsoft_oid: '', dias_disponibles: '',
+  numero_empleado: '', nombre: '', sede_id: '', sedes_admin: [], email: '', email_personal: '', rol: 'oficina', fecha_ingreso: '', fecha_nacimiento: '', puesto: '', departamento: '',
+  turno_id: '', grupo_id: '', jefe_id: '', tipo_empleado_id: '', es_jefe: false, puede_consultas: false, puede_ti: false, activo: true, password: '', microsoft_oid: '', dias_disponibles: '',
   direccion: '', telefono: '', contacto_nombre: '', contacto_telefono: '',
 }
 
@@ -20,6 +24,9 @@ export default function Empleados() {
   const navigate = useNavigate()
   const { user } = useAuth()
   const soySuper = esSuperAdmin(user)
+  // Funciones del módulo Empleados que tiene su tipo de usuario
+  const puedeEditar = puede(user, 'empleados.editar')
+  const puedeImportar = puede(user, 'empleados.importar')
   const variasSedes = (user.sedes || []).length > 1
   const [lista, setLista] = useState([])
   const [turnos, setTurnos] = useState([])
@@ -35,20 +42,27 @@ export default function Empleados() {
   const [sel, setSel] = useState(() => new Set())  // empleados elegidos (tarjetas y restablecer contraseña)
   const [masivo, setMasivo] = useState(false)
   const [tarjetas, setTarjetas] = useState(false)  // imprimir tarjetas (gafetes) con foto y QR
+  const [tarjetaDe, setTarjetaDe] = useState(null)  // la tarjeta de una sola persona (desde su ficha)
+  const [organigrama, setOrganigrama] = useState(false)  // jefes desde el organigrama de Microsoft
 
   async function restablecer(u) {
-    if (!window.confirm(`¿Generar una nueva contraseña temporal para ${u.nombre}? La actual dejará de funcionar y se cerrarán sus sesiones.`)) return
+    if (!await confirmar(`¿Generar una nueva contraseña temporal para ${u.nombre}? La actual dejará de funcionar y se cerrarán sus sesiones.`, { peligro: true })) return
     try {
       setTemporal(await api(`/usuarios/${u.id}/password-temporal`, { method: 'POST' }))
       cargar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
   const [estado, setEstado] = useState({})  // qué está configurado de Microsoft (sin credenciales)
 
-  const cargar = () => api('/usuarios', { query: filtros }).then(setLista).catch((e) => alert(e.message))
-  useEffect(() => { cargar() }, [filtros])
+  const ultimo = useRef(0)  // solo se usa la respuesta de la última petición (las búsquedas pueden llegar en desorden)
+  const cargar = () => {
+    const n = ++ultimo.current
+    return api('/usuarios', { query: { ...filtros, saldo: false } }).then((l) => n === ultimo.current && setLista(l))
+      .catch((e) => n === ultimo.current && avisar(e.message, { tipo: 'error' }))
+  }
+  useEffect(() => { const t = setTimeout(cargar, filtros.q ? 250 : 0); return () => clearTimeout(t) }, [filtros])
   useEffect(() => {
     api('/turnos').then(setTurnos)
     api('/grupos').then(setGrupos)
@@ -56,12 +70,12 @@ export default function Empleados() {
   }, [])
 
   async function desactivar(u) {
-    if (!window.confirm(`¿Desactivar a ${u.nombre}? Ya no podrá iniciar sesión.`)) return
+    if (!await confirmar(`¿Desactivar a ${u.nombre}? Ya no podrá iniciar sesión.`, { peligro: true })) return
     try {
       await api(`/usuarios/${u.id}`, { method: 'DELETE' })
       cargar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 
@@ -78,111 +92,155 @@ export default function Empleados() {
     return n
   })
 
+  // Empleado elegido: su ficha a la derecha (datos, saldo y acciones)
+  const [ver, setVer] = useState(null)
+  const elegido = ver ? lista.find((u) => u.id === ver) : null
+  const editarA = (u) => setEditar({ ...u, password: '', email: u.email ?? '', email_personal: u.email_personal ?? '', turno_id: u.turno_id ?? '', grupo_id: u.grupo_id ?? '', jefe_id: u.jefe_id ?? '', dias_disponibles: '', sede_id: u.sede_id ?? '', sedes_admin: u.sedes_admin || [], tipo_usuario_id: u.tipo_usuario_id ?? '', tipo_empleado_id: u.tipo_empleado_id ?? '' })
+  const activos = lista.filter((u) => u.activo)
+  // Orden de la tabla: clic en un encabezado ordena de forma ascendente; otro clic, descendente
+  const [orden, setOrden] = useState({ k: null, asc: true })
+  const ESTADO_ORDEN = (u) => (!u.activo ? 3 : u.bloqueado ? 2 : u.debe_cambiar_password ? 1 : 0)
+  const VALOR = {
+    nombre: (u) => u.nombre || '',
+    sede: (u) => u.sede_nombre || '',
+    tipo: (u) => u.tipo_usuario_nombre || ROLES[u.rol] || '',
+    jefe: (u) => u.jefe_nombre || u.jefes_grupo_nombres?.join(', ') || '',
+    antiguedad: (u) => u.fecha_ingreso || '9999',  // la fecha más antigua es la de más antigüedad
+    estado: ESTADO_ORDEN,
+  }
+  const ordenada = orden.k ? [...lista].sort((a, b) => {
+    const x = VALOR[orden.k](a)
+    const y = VALOR[orden.k](b)
+    let r = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'es', { sensitivity: 'base' })
+    if (orden.k === 'antiguedad') r = -r  // ascendente: de menos a más antigüedad
+    return (orden.asc ? r : -r) || (a.nombre || '').localeCompare(b.nombre || '', 'es')
+  }) : lista
+  const ordenarPor = (k) => setOrden((o) => (o.k === k ? (o.asc ? { k, asc: false } : { k: null, asc: true }) : { k, asc: true }))
+  const Th = ({ k, children, className = '' }) => (
+    <th className={`${className} emp-ord ${orden.k === k ? 'activo' : ''}`}
+      aria-sort={orden.k === k ? (orden.asc ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" onClick={() => ordenarPor(k)} title="Ordenar">
+        {children}
+        {orden.k === k ? (orden.asc ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="tenue" />}
+      </button>
+    </th>
+  )
+  const cifras = [
+    ['Activos', activos.length],
+    ['Jefes', activos.filter((u) => u.es_jefe).length],
+    ['Con Microsoft', activos.filter((u) => u.microsoft_vinculado).length],
+  ]
+
   return (
-    <div className="card">
-      <div className="fila" style={{ marginBottom: 14 }}>
-        <input style={{ maxWidth: 260 }} placeholder="Buscar nombre, correo o nómina…" value={filtros.q} onChange={f('q')} />
-        <select style={{ width: 160 }} value={filtros.rol} onChange={f('rol')}>
-          <option value="">Todos los tipos</option>
-          {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
-        <select style={{ width: 160 }} value={filtros.grupo_id} onChange={f('grupo_id')}>
-          <option value="">Todos los grupos</option>
-          {grupos.map((g) => <option key={g.id} value={g.id}>{g.nombre}</option>)}
-        </select>
-        <div className="espacio" />
-        {sel.size > 0 && (
-          <span className="fila" style={{ gap: 6 }}>
-            <button className="btn" onClick={() => setMasivo(true)} disabled={!paraPassword.length}
-              title={paraPassword.length < sel.size ? 'No aplica a tu propio usuario ni a quienes entran solo con Microsoft' : ''}>
-              <KeyRound size={16} /> Restablecer contraseña ({paraPassword.length})</button>
-            <button className="btn btn-sm" onClick={() => setSel(new Set())} title="Quitar la selección">Quitar selección</button>
-          </span>
-        )}
-        <button className="btn" onClick={() => setTarjetas(true)} title="Tarjetas con foto, datos y QR para caseta"><IdCard size={16} /> Tarjetas{sel.size > 0 ? ` (${sel.size})` : ''}</button>
-        <button className="btn" onClick={() => setImportar(true)}><FileSpreadsheet size={16} /> Importar desde Excel</button>
-        <button className="btn btn-primary" onClick={() => setEditar({ ...VACIO, sede_id: Number(sedeActiva()) || user.sede_id || '' })}>
-          <Plus size={16} /> Nuevo empleado
-        </button>
-      </div>
-      <div className="tabla-wrap">
-        <table className="tabla">
-          <thead>
-            <tr><th><input type="checkbox" style={{ width: 'auto' }} checked={todos} onChange={marcarTodos}
-              title="Elegir a todos los de la lista (para restablecer su contraseña o imprimir sus tarjetas)" aria-label="Elegir a todos" /></th><th>No. nómina</th><th>Nombre</th>{variasSedes && <th>Sede</th>}<th>Tipo</th><th>Jefe directo</th><th>Ingreso</th><th>Antigüedad</th><th>Días disponibles</th><th>Grupo</th><th>Turno</th><th>Estado</th><th /></tr>
-          </thead>
-          <tbody>
-            {lista.map((u) => (
-              <tr key={u.id} style={{ opacity: u.activo ? 1 : 0.5 }}>
-                <td>{elegibles.includes(u) && <input type="checkbox" style={{ width: 'auto' }} checked={sel.has(u.id)} onChange={() => marcar(u.id)}
-                  aria-label={`Elegir a ${u.nombre}`} />}</td>
-                <td>{u.numero_empleado}</td>
-                <td>
-                  <div className="persona">
-                    <Avatar usuario={u} tam={34} />
-                    <div>
-                      <div>{u.nombre} {u.microsoft_vinculado && <span className="chip-ms" title="Cuenta de Microsoft vinculada"><Cloud size={11} /> Microsoft</span>}</div>
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        {u.email && <span title="Correo corporativo">{u.email}</span>}
-                        {u.email && u.email_personal && ' · '}
-                        {u.email_personal && <span title="Correo personal">{u.email_personal} (personal)</span>}
-                        {!u.email && !u.email_personal && <i>sin correo</i>}
+    <div className={`emp ${elegido ? 'con-detalle' : ''}`}>
+      <div className="card emp-lista">
+        <div className="apr-cab emp-cab">
+          <span className="apr-cab-ico"><Users size={20} /></span>
+          <div>
+            <h2>Empleados</h2>
+            <p>Alta, datos y permisos de cada persona. Elige a alguien para ver su ficha.</p>
+          </div>
+          <div className="emp-cifras">
+            {cifras.map(([t, n]) => <span key={t}><b>{n}</b><small>{t}</small></span>)}
+          </div>
+        </div>
+
+        <div className="emp-barra">
+          <label className="eq-buscar"><Search size={14} />
+            <input placeholder="Buscar nombre, correo o nómina…" value={filtros.q} onChange={f('q')} />
+          </label>
+          <select value={filtros.rol} onChange={f('rol')} aria-label="Tipo de personal">
+            <option value="">Todos los tipos</option>
+            {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <select value={filtros.grupo_id} onChange={f('grupo_id')} aria-label="Grupo">
+            <option value="">Todos los grupos</option>
+            {grupos.map((g) => <option key={g.id} value={g.id}>{g.nombre}</option>)}
+          </select>
+          <div className="espacio" />
+          {sel.size > 0 && puedeEditar && (
+            <>
+              <button className="btn btn-sm" onClick={() => setMasivo(true)} disabled={!paraPassword.length}
+                title={paraPassword.length < sel.size ? 'No aplica a tu propio usuario ni a quienes entran solo con Microsoft' : ''}>
+                <KeyRound size={15} /> Restablecer contraseña ({paraPassword.length})</button>
+              <button className="btn btn-sm" onClick={() => setSel(new Set())} title="Quitar la selección"><X size={15} /> Quitar selección</button>
+            </>
+          )}
+          <button className="btn btn-sm" onClick={() => setTarjetas(true)} title="Tarjetas con foto, datos y QR para caseta"><IdCard size={15} /> Tarjetas{sel.size > 0 ? ` (${sel.size})` : ''}</button>
+          {estado.microsoft_graph_configurado && puedeImportar && (
+            <button className="btn btn-sm" onClick={() => setOrganigrama(true)} title="Jefe directo de cada persona desde el organigrama de Microsoft">
+              <Network size={15} /> Organigrama</button>
+          )}
+          {puedeImportar && <button className="btn btn-sm" onClick={() => setImportar(true)}><FileSpreadsheet size={15} /> Importar</button>}
+          {puedeEditar && (
+            <button className="btn btn-sm btn-primary" onClick={() => setEditar({ ...VACIO, sede_id: Number(sedeActiva()) || user.sede_id || '' })}>
+              <Plus size={15} /> Nuevo empleado
+            </button>
+          )}
+        </div>
+
+        <div className="tabla-wrap">
+          <table className="tabla emp-tabla">
+            <thead>
+              <tr>
+                <th className="emp-sel"><input type="checkbox" checked={todos} onChange={marcarTodos}
+                  title="Elegir a todos los de la lista (para restablecer su contraseña o imprimir sus tarjetas)" aria-label="Elegir a todos" /></th>
+                <Th k="nombre">Empleado</Th>
+                {variasSedes && <Th k="sede" className="emp-opc">Sede</Th>}
+                <Th k="tipo" className="emp-opc">Tipo</Th>
+                <Th k="jefe">Jefe directo</Th>
+                <Th k="antiguedad" className="emp-opc">Antigüedad</Th>
+                <Th k="estado">Estado</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {ordenada.map((u) => (
+                <tr key={u.id} className={`emp-fila ${u.activo ? '' : 'inactivo'} ${ver === u.id ? 'elegido' : ''}`} onClick={() => setVer(ver === u.id ? null : u.id)}>
+                  <td className="emp-sel" onClick={(e) => e.stopPropagation()}>
+                    {u.activo && <input type="checkbox" checked={sel.has(u.id)} onChange={() => marcar(u.id)} aria-label={`Elegir a ${u.nombre}`} />}
+                  </td>
+                  <td>
+                    <div className="persona">
+                      <Avatar usuario={u} tam={36} />
+                      <div className="emp-quien">
+                        <b>{u.nombre} {u.microsoft_vinculado && <span className="chip-ms" title="Cuenta de Microsoft vinculada"><Cloud size={11} /></span>}</b>
+                        <small>{[u.numero_empleado && `Nómina ${u.numero_empleado}`, u.puesto].filter(Boolean).join(' · ') || u.email || 'Sin datos'}</small>
                       </div>
                     </div>
-                  </div>
-                </td>
-                {variasSedes && <td>{u.sede_nombre || '—'}</td>}
-                <td>
-                  <span className="chip">{ROLES[u.rol]}</span>
-                  {u.tipo_jornada_nombre && <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>{u.tipo_jornada_nombre}</div>}
-                  {u.es_jefe && <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>Jefe · {u.total_a_cargo} a cargo</div>}
-                </td>
-                <td>{u.jefe_nombre || (u.jefes_grupo_nombres?.length ? (
-                  <>
-                    {u.jefes_grupo_nombres.join(', ')}
-                    <div className="muted" style={{ fontSize: 11 }}>{u.subgrupo_nombre ? `Jefes del área ${u.subgrupo_nombre}` : 'Jefes del grupo'}</div>
-                  </>
-                ) : <span className="muted">Sin jefe</span>)}</td>
-                <td>{fmtFecha(u.fecha_ingreso, false)}</td>
-                <td>{u.antiguedad_anios} año(s)</td>
-                <td title={u.saldo_detalle || 'Sin periodos vigentes'}>
-                  <b className="saldo-num">{num(u.saldo_dias ?? 0)}</b> <span className="muted">d</span>
-                  {u.dias_por_vencer > 0 && (
-                    <div className="saldo-vence">{num(u.dias_por_vencer)} vencen {fmtFecha(u.fecha_por_vencer, false)}</div>
-                  )}
-                </td>
-                <td>{u.grupo_nombre || '—'}</td>
-                <td>{u.turno_nombre || '—'}</td>
-                <td>
-                  {u.activo ? 'Activo' : 'Inactivo'}
-                  {u.bloqueado && <div><span className="pill rechazado">Bloqueado</span></div>}
-                  {!u.bloqueado && u.debe_cambiar_password && <div><span className="pill solicitado" title="Aún no cambia su contraseña temporal">Contraseña temporal</span></div>}
-                </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  <button className="icon-btn" title="Vacaciones y permisos" onClick={() => navigate(`/empleados/${u.id}/vacaciones`)}><CalendarDays size={16} /></button>{' '}
-                  <button className="icon-btn" title="Saldos y ajustes" onClick={() => setSaldos(u)}><Scale size={16} /></button>{' '}
-                  {u.activo && qrSede && <><button className="icon-btn" title="QR para caseta (gafete)" onClick={() => setQr(u)}><QrCode size={16} /></button>{' '}</>}
-                  {u.activo && conPassword(u) && (
-                    <><button className="icon-btn" title="Restablecer contraseña (temporal de 6 dígitos)" onClick={() => restablecer(u)}><KeyRound size={16} /></button>{' '}</>
-                  )}
-                  {u.activo && u.id === user.id && (
-                    <><button className="icon-btn" title="Es tu cuenta: tu contraseña se cambia en «Contraseña» del menú (o la restablece otro super administrador)" disabled><KeyRound size={16} /></button>{' '}</>
-                  )}
-                  <button className="icon-btn" title="Editar" onClick={() => setEditar({ ...u, password: '', email: u.email ?? '', email_personal: u.email_personal ?? '', turno_id: u.turno_id ?? '', grupo_id: u.grupo_id ?? '', jefe_id: u.jefe_id ?? '', dias_disponibles: '', sede_id: u.sede_id ?? '', sedes_admin: u.sedes_admin || [], tipo_jornada_id: u.tipo_jornada_id ?? '' })}><Pencil size={16} /></button>{' '}
-                  {(soySuper || u.rol !== 'superadmin') && u.activo && <button className="icon-btn rojo" title="Desactivar" onClick={() => desactivar(u)}><UserX size={16} /></button>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  </td>
+                  {variasSedes && <td className="emp-opc">{u.sede_nombre || '—'}</td>}
+                  <td className="emp-opc">
+                    <span className={`emp-tipo r-${u.rol}`}>{u.tipo_usuario_nombre || ROLES[u.rol]}</span>
+                    {u.es_jefe && <small className="emp-cargo">{u.total_a_cargo} a cargo</small>}
+                  </td>
+                  <td className="emp-jefe">{u.jefe_nombre || (u.jefes_grupo_nombres?.length ? u.jefes_grupo_nombres.join(', ') : <span className="muted">Sin jefe</span>)}</td>
+                  <td className="emp-opc">{u.antiguedad_anios} año{u.antiguedad_anios === 1 ? '' : 's'}</td>
+                  <td><Estado u={u} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!lista.length && <div className="muted emp-vacio">No hay empleados con esos filtros.</div>}
+        </div>
       </div>
+
+      {elegido && (
+        <DetalleEmpleado u={elegido} turnos={turnos} grupos={grupos} qrSede={qrSede} soySuper={soySuper} yo={user} editable={puedeEditar} puedePassword={puedeEditar && conPassword(elegido)}
+          onClose={() => setVer(null)} onEditar={() => editarA(elegido)} onSaldos={() => setSaldos(elegido)} onQr={() => setQr(elegido)}
+          onTarjeta={() => setTarjetaDe([elegido])} onCambio={cargar}
+          onPassword={() => restablecer(elegido)} onDesactivar={() => desactivar(elegido)}
+          onCalendario={() => navigate(`/empleados/${elegido.id}/vacaciones`)} />
+      )}
+
       {editar && <FormEmpleado inicial={editar} turnos={turnos} grupos={grupos} estado={estado} soySuper={soySuper} sedes={user.sedes || []}
         onClose={() => setEditar(null)}
         onSaved={(creado) => { setEditar(null); cargar(); if (creado?.password_temporal) setTemporal(creado) }} />}
       {masivo && <RestablecerVarios usuarios={paraPassword} onClose={(hecho) => { setMasivo(false); if (hecho) { setSel(new Set()); cargar() } }} />}
       {tarjetas && <TarjetasEmpleados seleccionados={lista.filter((u) => sel.has(u.id))} lista={lista} onClose={() => setTarjetas(false)} />}
+      {tarjetaDe && <TarjetasEmpleados seleccionados={tarjetaDe} lista={tarjetaDe} onClose={() => setTarjetaDe(null)} />}
       {temporal && <PasswordTemporal usuario={temporal} onClose={() => setTemporal(null)} />}
       {importar && <ImportarEmpleados onClose={() => setImportar(false)} onImportado={cargar} />}
+      {organigrama && <SincronizarOrganigrama onClose={() => setOrganigrama(false)} onAplicado={cargar} />}
       {saldos && <Saldos usuario={saldos} onClose={() => setSaldos(null)} />}
       {qr && (
         <Modal titulo={`QR para caseta · ${qr.nombre}`} onClose={() => setQr(null)} pie={<button className="btn btn-primary" onClick={() => setQr(null)}>Cerrar</button>}>
@@ -191,6 +249,235 @@ export default function Empleados() {
         </Modal>
       )}
     </div>
+  )
+}
+
+/** Estado de la cuenta: activo o inactivo, y si está bloqueada o con contraseña temporal. */
+function Estado({ u }) {
+  if (!u.activo) return <span className="pill emp-pill gris">Inactivo</span>
+  if (u.bloqueado) return <span className="pill rechazado">Bloqueado</span>
+  if (u.debe_cambiar_password) return <span className="pill solicitado" title="Aún no cambia su contraseña temporal">Contraseña temporal</span>
+  return <span className="pill validado">Activo</span>
+}
+
+// Saldo en días de la jornada; si sobra una fracción, en días y horas. Con la política de horas activa, en horas
+function enDias(horas, hd, enH = false) {
+  if (enH) return `${num(horas)} h`
+  if (!hd) return num(horas)
+  const d = Math.floor((horas + 1e-6) / hd)
+  const h = Math.round((horas - d * hd) * 100) / 100
+  return h > 0.01 ? `${d} d ${num(h)} h` : `${d} d`
+}
+
+/**
+ * Ficha del empleado elegido (a la derecha de la lista; en pantallas angostas, encima): quién es, todo lo que se le
+ * puede hacer (editar, cambiar jefe, turno, grupo o jornada al momento, contraseña, QR, tarjeta, desactivar o
+ * reactivar), su saldo de vacaciones por periodo y sus datos laborales y de contacto.
+ */
+function DetalleEmpleado({ u, turnos, grupos, qrSede, soySuper, yo, editable, puedePassword, onClose, onEditar, onSaldos, onQr, onTarjeta,
+  onPassword, onDesactivar, onCalendario, onCambio }) {
+  const [periodos, setPeriodos] = useState(null)
+  const [jefes, setJefes] = useState([])
+  const [areas, setAreas] = useState([])
+  const [tiposEmp, setTiposEmp] = useState([])  // catálogo de tipos de empleado de su sede
+  const [guardando, setGuardando] = useState(null)  // campo que se está guardando
+  const [aviso, setAviso] = useState(null)          // { campo, ok, texto }
+  useEffect(() => {
+    let vivo = true  // al pasar rápido a otra persona, lo que llegue de la anterior no se muestra
+    setPeriodos(null)
+    setAviso(null)
+    api('/periodos', { query: { usuario_id: u.id } }).then((p) => vivo && setPeriodos(p)).catch(() => vivo && setPeriodos([]))
+    return () => { vivo = false }
+  }, [u.id])
+  useEffect(() => {
+    let vivo = true
+    setJefes([])
+    setAreas([])
+    setTiposEmp([])
+    api('/jefes', { query: { sede_id: u.sede_id } }).then((js) => vivo && setJefes(js.filter((j) => j.id !== u.id))).catch(() => vivo && setJefes([]))
+    if (editable && u.rol === 'planta') api('/areas').then((a) => vivo && setAreas(a)).catch(() => vivo && setAreas([]))
+    api('/tipos-empleado', { query: { sede_id: u.sede_id } }).then((t) => vivo && setTiposEmp(t)).catch(() => vivo && setTiposEmp([]))
+    return () => { vivo = false }
+  }, [u.sede_id, u.id])
+
+  const vigentes = (periodos || []).filter((p) => p.vigente).sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio))
+  const enHoras = vigentes.length ? vigentes[0].saldo_en_horas : u.saldo_en_horas
+  const saldo = vigentes.reduce((t, x) => t + (enHoras ? x.horas_disponible : x.dias_disponible), 0)
+  const porVencer = vigentes.slice(0, -1).find((x) => x.dias_disponible > 0)  // lo del periodo anterior se pierde al vencer
+  const sub = [u.puesto, u.departamento].filter(Boolean).join(' · ')
+  const dato = (t, v, ancho) => (v ? <div className={ancho ? 'da-ancho' : ''}><dt>{t}</dt><dd>{v}</dd></div> : null)
+  // Tipo de empleado (Configuración → Tipos de empleado): los activos y el que ya tiene
+  const tipoU = tiposEmp.find((t) => t.id === u.tipo_empleado_id)
+  const TIPOS_EMPLEADO = tiposEmp.filter((t) => t.activo || t.id === u.tipo_empleado_id)
+  const operativo = tipoU ? tipoU.operativo : u.rol === 'planta'
+  // Operaciones: cualquier turno activo; administrativo: turnos fijos. Siempre aparece el que ya tiene
+  const turnosSede = turnos.filter((t) => t.sede_id === u.sede_id
+    && (t.id === u.turno_id || (t.activo !== false && (operativo || t.fijo))))
+  const gruposSede = grupos.filter((g) => g.sede_id === u.sede_id)
+  const turnoU = turnos.find((t) => t.id === u.turno_id)
+  const turnoDelGrupo = u.rol === 'planta' && !!gruposSede.find((g) => g.id === u.grupo_id)?.turno_hoy_id
+  const areasSede = areas.filter((a) => a.sede_id === u.sede_id)
+  const esSuperOtro = u.rol === 'superadmin' && !soySuper
+  const puedeActivar = editable && !esSuperOtro && u.id !== yo.id
+
+  async function asignar(campo, valor) {
+    setGuardando(campo)
+    setAviso(null)
+    try {
+      await api(`/usuarios/${u.id}/asignar`, { method: 'POST', body: { [campo]: valor === '' ? null : Number(valor) } })
+      setAviso({ campo, ok: true, texto: 'Guardado' })
+      onCambio()
+    } catch (e) {
+      setAviso({ campo, ok: false, texto: e.message })
+    } finally {
+      setGuardando(null)
+    }
+  }
+  async function reactivar() {
+    if (!await confirmar(`¿Reactivar a ${u.nombre}? Podrá volver a iniciar sesión.`)) return
+    try {
+      await api(`/usuarios/${u.id}/asignar`, { method: 'POST', body: { activo: true } })
+      onCambio()
+    } catch (e) {
+      avisar(e.message, { tipo: 'error' })
+    }
+  }
+
+  // Un renglón de «Asignación»: etiqueta, su lista y si se guardó
+  const campo = (k, label, valor, opciones, vacio, Icono, bloqueado = false) => (
+    <label className="emp-asig">
+      <span className="emp-asig-tit"><Icono size={14} /> {label}</span>
+      <select value={valor ?? ''} disabled={!editable || !u.activo || guardando === k || bloqueado} onChange={(e) => asignar(k, e.target.value)}>
+        {vacio && <option value="">{vacio}</option>}
+        {opciones.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
+      </select>
+      {aviso?.campo === k && <small className={aviso.ok ? 'ok' : 'error'}>{aviso.ok ? <CircleCheck size={12} /> : <TriangleAlert size={12} />} {aviso.texto}</small>}
+    </label>
+  )
+  // Un renglón de «Cuenta y acceso»: icono, qué hace y para qué
+  const opcion = (Icono, titulo, desc, onClick, { rojo = false, verde = false, deshabilitada = false } = {}) => (
+    <button type="button" className={`emp-opcion ${rojo ? 'rojo' : ''} ${verde ? 'verde' : ''}`} onClick={onClick} disabled={deshabilitada}>
+      <span className="emp-opcion-ico"><Icono size={16} /></span>
+      <span><b>{titulo}</b><small>{desc}</small></span>
+      <ChevronRight size={15} className="emp-opcion-ir" />
+    </button>
+  )
+
+  return (
+    <>
+      <div className="emp-velo" onClick={onClose} aria-hidden="true" />
+      <aside className="card emp-detalle" aria-label={`Ficha de ${u.nombre}`}>
+        <button className="icon-btn plain emp-cerrar" onClick={onClose} title="Cerrar"><X size={16} /></button>
+        <div className="emp-det-cab">
+          <Avatar usuario={u} tam={64} />
+          <div className="emp-det-quien">
+            <b>{u.nombre}</b>
+            {sub && <span>{sub}</span>}
+            <div className="emp-det-chips">
+              {u.numero_empleado && <span><IdCard size={12} /> {u.numero_empleado}</span>}
+              <span className={`emp-tipo r-${u.rol}`}>{u.tipo_usuario_nombre || ROLES[u.rol]}</span>
+              {u.microsoft_vinculado && <span className="chip-ms"><Cloud size={11} /> Microsoft</span>}
+              <Estado u={u} />
+            </div>
+          </div>
+        </div>
+
+        <div className="emp-acciones">
+          {editable && <button className="btn btn-sm btn-primary" onClick={onEditar}><Pencil size={14} /> Editar datos</button>}
+          <button className="btn btn-sm" onClick={onCalendario}><CalendarDays size={14} /> Calendario</button>
+          {editable && <button className="btn btn-sm" onClick={onSaldos}><Scale size={14} /> Saldos y ajustes</button>}
+        </div>
+
+        <section className="emp-sec">
+          <div className="emp-sec-tit"><SlidersHorizontal size={14} /> Asignación</div>
+          <div className="emp-asigs">
+            {['oficina', 'planta'].includes(u.rol) && campo('tipo_empleado_id', 'Tipo de empleado', u.tipo_empleado_id, TIPOS_EMPLEADO, u.tipo_empleado_id ? null : 'Sin tipo', IdCard)}
+            {campo('jefe_id', 'Jefe directo', u.jefe_id, jefes, 'Sin jefe', UserRound)}
+            {u.rol === 'planta' && campo('grupo_id', 'Grupo', u.grupo_id, gruposSede, 'Sin grupo', Users)}
+            {campo('turno_id', 'Turno', u.turno_id, turnosSede, 'Sin turno', Clock, turnoDelGrupo)}
+            {u.rol === 'planta' && (editable || u.subgrupo_id) && campo('subgrupo_id', 'Área', u.subgrupo_id,
+              areasSede.length || !u.subgrupo_id ? areasSede : [{ id: u.subgrupo_id, nombre: u.subgrupo_nombre }], 'Sin área', Layers)}
+            <div className="emp-asig">
+              <span className="emp-asig-tit"><Briefcase size={14} /> Horas por jornada</span>
+              <span className="emp-asig-valor" title="Las horas que trabaja por día; vienen de su turno">
+                {turnoU ? `${turnoU.horas_jornada} h al día` : 'Sin turno'}</span>
+            </div>
+          </div>
+          {!u.activo && <small className="muted">Está inactivo: reactívalo para cambiar su asignación.</small>}
+        </section>
+
+        <section className="emp-sec">
+          <div className="emp-sec-tit"><ShieldCheck size={14} /> Cuenta y acceso</div>
+          <div className="emp-opciones">
+            {u.activo && puedePassword && opcion(KeyRound, 'Restablecer contraseña', 'Genera una temporal de 6 dígitos y cierra sus sesiones', onPassword)}
+            {u.activo && !puedePassword && u.id !== yo.id && opcion(KeyRound, 'Restablecer contraseña', 'No aplica: entra con su cuenta de Microsoft', null, { deshabilitada: true })}
+            {u.activo && qrSede && opcion(QrCode, 'QR para caseta', 'Con él caseta registra sus entradas y salidas', onQr)}
+            {opcion(IdCard, 'Imprimir tarjeta', 'Gafete con foto, datos y QR', onTarjeta)}
+            {u.activo && puedeActivar && opcion(UserX, 'Desactivar empleado', 'Ya no podrá iniciar sesión; se conserva su historial', onDesactivar, { rojo: true })}
+            {!u.activo && puedeActivar && opcion(UserCheck, 'Reactivar empleado', 'Vuelve a poder iniciar sesión', reactivar, { verde: true })}
+          </div>
+        </section>
+
+        <section className="emp-sec">
+          <div className="emp-sec-tit"><IconoCategoria cat="vacaciones" size={14} /> Vacaciones</div>
+          <div className="emp-saldo">
+            <b>{periodos === null ? '…' : num(Math.round(saldo * 100) / 100)}</b>
+            <span>{enHoras ? 'horas' : 'días'} disponibles</span>
+            {porVencer && u.activo && <em><Hourglass size={12} /> {enHoras ? `${num(porVencer.horas_disponible)} h` : num(porVencer.dias_disponible)} vencen el {fmtFecha(porVencer.fecha_vencimiento, false)}</em>}
+          </div>
+          {periodos === null ? <div className="muted">Cargando…</div> : vigentes.map((x) => {
+            const total = x.horas_total || 1
+            const pct = (h) => `${Math.max(0, Math.min(100, (h / total) * 100))}%`
+            const pend = x.horas_solicitado + x.horas_borrador
+            return (
+              <div key={x.id} className="fp-periodo">
+                <div className="fp-per-cab">
+                  <b>Periodo {x.numero}</b>
+                  <small>vence {fmtFecha(x.fecha_vencimiento, false)}</small>
+                </div>
+                <div className="fp-barra" aria-hidden="true"><i style={{ width: pct(x.horas_validado) }} /><i className="pend" style={{ width: pct(pend) }} /></div>
+                <div className="fp-nums">
+                  <span><small>Le tocan</small>{enDias(x.horas_total, x.horas_por_dia, x.saldo_en_horas)}</span>
+                  <span><small>Tomados</small>{enDias(x.horas_validado, x.horas_por_dia, x.saldo_en_horas)}</span>
+                  <span><small>Por aprobar</small>{enDias(pend, x.horas_por_dia, x.saldo_en_horas)}</span>
+                  <span className="fuerte"><small>Le quedan</small>{enDias(Math.max(x.horas_disponible, 0), x.horas_por_dia, x.saldo_en_horas)}</span>
+                </div>
+                <div className={`fp-bloque ${x.bloque_cumplido ? 'ok' : 'falta'}`}>
+                  {x.bloque_cumplido ? <CircleCheck size={13} /> : <TriangleAlert size={13} />}
+                  {x.bloque_cumplido ? `Periodo largo cumplido (${x.minimo_dias} días seguidos)` : `Le falta su periodo largo: ${x.minimo_dias} días seguidos`}
+                </div>
+              </div>
+            )
+          })}
+          {periodos !== null && !vigentes.length && <div className="muted">Sin periodos vigentes.</div>}
+        </section>
+
+        <section className="emp-sec">
+          <div className="emp-sec-tit"><Briefcase size={14} /> Datos laborales</div>
+          <dl className="da-datos">
+            {dato('Ingreso', u.fecha_ingreso && `${fmtFecha(u.fecha_ingreso, false)} · ${u.antiguedad_anios} año${u.antiguedad_anios === 1 ? '' : 's'}`)}
+            {dato('Sede', u.sede_nombre)}
+            {dato('Personas a cargo', u.es_jefe ? String(u.total_a_cargo) : null)}
+            {dato('Jefes del grupo', !u.jefe_nombre && u.jefes_grupo_nombres?.length ? u.jefes_grupo_nombres.join(', ') : null, true)}
+            {dato('Último acceso', u.ultimo_acceso && fmtFecha(u.ultimo_acceso))}
+            {dato('Baja', !u.activo && u.fecha_baja && fmtFecha(u.fecha_baja, false))}
+          </dl>
+        </section>
+
+        <section className="emp-sec">
+          <div className="emp-sec-tit"><UserRound size={14} /> Contacto</div>
+          <dl className="da-datos">
+            {dato('Correo', u.email, true)}
+            {dato('Correo personal', u.email_personal, true)}
+            {dato('Teléfono', u.telefono)}
+            {dato('Nacimiento', u.fecha_nacimiento && fmtFecha(u.fecha_nacimiento, false))}
+            {dato('Dirección', u.direccion, true)}
+            {dato('Contacto de emergencia', u.contacto_nombre && [u.contacto_nombre, u.contacto_telefono].filter(Boolean).join(' · '), true)}
+          </dl>
+          {!u.email && !u.email_personal && !u.telefono && !u.direccion && <div className="muted">Sin datos de contacto.</div>}
+        </section>
+      </aside>
+    </>
   )
 }
 
@@ -205,17 +492,29 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
   const accesoProtegido = !!inicial.id && inicial.rol === 'superadmin' && !soySuper
   function cambiarSede(e) {
     const nueva = Number(e.target.value) || ''
-    setForm((f) => ({ ...f, sede_id: nueva, turno_id: '', grupo_id: '', jefe_id: '', tipo_jornada_id: '' }))
+    setForm((f) => ({ ...f, sede_id: nueva, turno_id: '', grupo_id: '', jefe_id: '', tipo_empleado_id: '' }))
   }
-  // Tipos de jornada de la sede del empleado
-  const [jornadas, setJornadas] = useState([])
-  useEffect(() => {
-    if (!sedeId) return setJornadas([])
-    api('/politica', { query: { sede_id: sedeId } }).then((p) => setJornadas(p.jornadas.filter((j) => j.activo || j.id === Number(form.tipo_jornada_id)))).catch(() => {})
-  }, [sedeId])
   const [error, setError] = useState('')
   const [departamentos, setDepartamentos] = useState([])
   useEffect(() => { api('/departamentos').then(setDepartamentos).catch(() => {}) }, [])
+  // Tipos de usuario: los del sistema (su clave es el rol) y los creados por GH (se basan en un rol)
+  const [tiposUsuario, setTiposUsuario] = useState([])
+  useEffect(() => { api('/tipos-usuario').then((d) => setTiposUsuario(d.tipos || [])).catch(() => {}) }, [])
+  const valorTipo = form.tipo_usuario_id ? `t${form.tipo_usuario_id}` : form.rol
+  function cambiarTipoUsuario(e) {
+    const v = e.target.value
+    const t = v.startsWith('t') ? tiposUsuario.find((x) => `t${x.id}` === v) : null
+    setForm((f) => ({ ...f, rol: t ? t.base : v, tipo_usuario_id: t ? t.id : '' }))
+  }
+  // Puestos ya registrados, para autocompletar (sin repetir mayúsculas/minúsculas)
+  const [puestos, setPuestos] = useState([])
+  useEffect(() => {
+    api('/usuarios', { query: { saldo: false } }).then((us) => {
+      const vistos = new Map()
+      us.forEach((u) => { const t = (u.puesto || '').trim(); if (t && !vistos.has(t.toLowerCase())) vistos.set(t.toLowerCase(), t) })
+      setPuestos([...vistos.values()].sort((a, b) => a.localeCompare(b, 'es')))
+    }).catch(() => {})
+  }, [])
   const [jefes, setJefes] = useState([])
   const [foto, setFoto] = useState(null)            // nueva foto (data URL) traída de Microsoft
   const [quitarFoto, setQuitarFoto] = useState(false)
@@ -226,19 +525,51 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
     if (!sedeId) return setJefes([])
     api('/jefes', { query: { sede_id: sedeId } }).then((js) => setJefes(js.filter((j) => j.id !== inicial.id))).catch(() => {})
   }, [sedeId])
-  // Saldo actual (al editar) para mostrarlo junto al campo de días disponibles
-  const [saldoActual, setSaldoActual] = useState(null)
+  // Tipo de empleado (Configuración → Tipos de empleado). Operaciones (va en grupos): cualquier turno activo;
+  // administrativo: un turno fijo (p. ej. Oficina)
+  const [tiposEmp, setTiposEmp] = useState([])
   useEffect(() => {
-    if (!inicial.id) return
-    api('/periodos', { query: { usuario_id: inicial.id } }).then((ps) => {
-      const vig = ps.filter((p) => p.vigente)
-      setSaldoActual({
-        total: vig.reduce((t, p) => t + p.dias_disponible, 0),
-        detalle: vig.map((p) => `${p.nombre}: ${num(p.dias_disponible)} d`).join(' · '),
-      })
-    }).catch(() => {})
-  }, [inicial.id])
+    if (!sedeId) return setTiposEmp([])
+    api('/tipos-empleado', { query: { sede_id: sedeId } }).then(setTiposEmp).catch(() => setTiposEmp([]))
+  }, [sedeId])
+  const turnoActual = turnos.find((x) => String(x.id) === String(form.turno_id))
+  // En el alta se elige a fuerzas; al editar, si no tiene, el que le toca por su tipo de usuario
+  const tipoSel = tiposEmp.find((x) => String(x.id) === String(form.tipo_empleado_id))
+    || (inicial.id ? tiposEmp.find((x) => x.clave === (form.rol === 'planta' ? 'operaciones' : 'administrativo')) : null)
+  const operativo = tipoSel ? tipoSel.operativo : form.rol === 'planta'
+  const tiposEmpOpc = tiposEmp.filter((x) => x.activo || x.id === tipoSel?.id)
+  const turnosTipo = turnos.filter((x) => x.activo !== false && (operativo || x.fijo))
+  function cambiarTipoEmpleado(e) {
+    const tipo = tiposEmp.find((x) => String(x.id) === e.target.value)
+    if (!tipo) return
+    const ciclo = tipo.operativo
+    const vale = (x) => x && x.activo !== false && (ciclo || x.fijo)
+    const t = vale(turnoActual) ? turnoActual : turnos.find((x) => vale(x) && (!ciclo || !x.fijo))
+    setForm((f) => ({
+      ...f, tipo_empleado_id: tipo.id, turno_id: t ? t.id : '', grupo_id: ciclo ? f.grupo_id : '',
+      rol: f.tipo_usuario_id ? f.rol : ciclo && f.rol === 'oficina' ? 'planta' : (!ciclo && f.rol === 'planta' ? 'oficina' : f.rol),
+    }))
+  }
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+  // Operaciones: su área (es su departamento) y su grupo deciden quién lo aprueba y su turno
+  const [areasSede, setAreasSede] = useState([])
+  useEffect(() => {
+    if (!sedeId) return setAreasSede([])
+    api('/areas').then((as) => setAreasSede(as.filter((a) => a.sede_id === sedeId))).catch(() => setAreasSede([]))
+  }, [sedeId])
+  const ops = operativo && form.rol === 'planta'
+  const areaSel = ops ? areasSede.find((a) => a.nombre === form.departamento) : null
+  const grupoSel = ops ? grupos.find((g) => String(g.id) === String(form.grupo_id)) : null
+  // Con grupo, lo aprueba el encargado de su área en ese grupo (sin área, los jefes del grupo)
+  const encargados = !grupoSel ? null
+    : areaSel ? ((areaSel.jefes_por_grupo || []).find((x) => x.grupo_id === grupoSel.id)?.jefes || []) : (grupoSel.jefes || [])
+  const jefeActual = jefes.find((j) => String(j.id) === String(form.jefe_id))
+  // Con un grupo que tiene horario, el turno no se elige: toma el que tiene el grupo en ese momento
+  const turnoGrupo = form.rol === 'planta' ? grupos.find((g) => String(g.id) === String(form.grupo_id))?.turno_hoy_id ?? null : null
+  const elegirGrupo = (e) => {
+    const g = grupos.find((x) => String(x.id) === e.target.value)
+    setForm({ ...form, grupo_id: e.target.value, turno_id: g?.turno_hoy_id ?? form.turno_id })
+  }
   const graph = estado?.microsoft_graph_configurado
   const msLogin = estado?.microsoft_login_configurado
 
@@ -287,7 +618,7 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
       if (j.password_temporal) setTemporalJefe(j)
     } catch (e) {
       if (!nomina && e.message.includes('nómina')) {
-        const n = window.prompt(`${e.message}\n\nNúmero de nómina de ${r.jefe.nombre}:`)
+        const n = await preguntar(e.message, { titulo: `Número de nómina de ${r.jefe.nombre}`, aceptar: 'Registrar' })
         if (n && n.trim()) return registrarJefe(n.trim())
       } else {
         setMs((m) => ({ ...m, error: e.message }))
@@ -299,17 +630,18 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
 
   async function guardar() {
     setError('')
-    const faltan = [!(form.nombre || '').trim() && 'Nombre completo', !(form.numero_empleado || '').trim() && 'Número de nómina',
-      !form.fecha_ingreso && 'Fecha de ingreso'].filter(Boolean)
+    const faltan = [!(form.nombre || '').trim() && 'Nombre completo', ['oficina', 'planta'].includes(form.rol) && !tipoSel && 'Tipo de empleado',
+      !(form.numero_empleado || '').trim() && 'Número de nómina', !form.fecha_ingreso && 'Fecha de ingreso',
+      !inicial.id && !operativo && !(form.email || '').trim() && 'Correo corporativo'].filter(Boolean)
     if (faltan.length) {
       setError(`Falta capturar: ${faltan.join(', ')}.`)
       return
     }
     const body = {
       ...form,
-      turno_id: form.turno_id ? Number(form.turno_id) : null,
+      turno_id: turnoGrupo || (form.turno_id ? Number(form.turno_id) : null),
       grupo_id: form.rol === 'planta' && form.grupo_id ? Number(form.grupo_id) : null,
-      jefe_id: form.jefe_id ? Number(form.jefe_id) : null,
+      jefe_id: grupoSel ? null : form.jefe_id ? Number(form.jefe_id) : null,
       email: (form.email || '').trim() || null,
       email_personal: (form.email_personal || '').trim() || null,
       fecha_nacimiento: form.fecha_nacimiento || null,
@@ -320,7 +652,8 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
       puede_consultas: form.rol !== 'medico' && !!form.puede_consultas,
       puede_ti: !['medico', 'caseta'].includes(form.rol) && !!form.puede_ti,
       sede_id: sedeId,
-      tipo_jornada_id: form.tipo_jornada_id ? Number(form.tipo_jornada_id) : null,
+      tipo_usuario_id: form.tipo_usuario_id ? Number(form.tipo_usuario_id) : null,
+      tipo_empleado_id: ['oficina', 'planta'].includes(form.rol) && tipoSel ? tipoSel.id : null,
       sedes_admin: soySuper && form.rol === 'gerencia_gh' ? (form.sedes_admin || []).filter((x) => x !== sedeId) : (soySuper ? [] : null),
       password: null,
       microsoft_oid: form.microsoft_oid || null,
@@ -347,234 +680,215 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
   return (
     <Modal ancho titulo={inicial.id ? 'Editar empleado' : 'Nuevo empleado'} onClose={onClose}
       pie={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn btn-primary" onClick={guardar}>Guardar</button></>}>
-      <div className="emp-cab">
-        <Avatar usuario={{ nombre: form.nombre }} src={fotoActual} tam={56} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="emp-cab-nombre">{form.nombre || 'Nuevo empleado'}</div>
-          <div className="muted" style={{ fontSize: 12 }}>
-            {[ROLES[form.rol], form.puesto, form.numero_empleado && `No. ${form.numero_empleado}`].filter(Boolean).join(' · ')}
+      <div className="ef">
+      {/* Lo más importante primero: quién es y su trabajo */}
+      <div className="ef-identidad">
+        <FotoEmpleado src={fotoActual} nombre={form.nombre} deshabilitado={accesoProtegido}
+          onCambio={(dataUrl) => { setFoto(dataUrl); setQuitarFoto(false) }}
+          onQuitar={() => { setFoto(null); setQuitarFoto(true) }} />
+        <div className="ef-identidad-campos">
+          <div className="ef-identidad-arriba">
+            <label className="campo ef-nombre">Nombre completo
+              <input value={form.nombre} onChange={set('nombre')} placeholder="Nombre y apellidos" />
+            </label>
+            <label className={`ef-activo ${form.activo ? 'si' : ''}`}>
+              <input type="checkbox" checked={form.activo} onChange={set('activo')} disabled={accesoProtegido} />
+              <span>{form.activo ? 'Activo' : 'Inactivo'}</span>
+            </label>
           </div>
+          <div className="ef-fila3">
+            <label className="campo">Tipo de empleado
+              <select value={tipoSel?.id ?? ''} onChange={cambiarTipoEmpleado} disabled={!sedeId} className={tipoSel ? '' : 'falta'}>
+                {!tipoSel && <option value="">Selecciona…</option>}
+                {tiposEmpOpc.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+              </select>
+            </label>
+            <label className="campo">Número de nómina
+              <input value={form.numero_empleado} onChange={set('numero_empleado')} placeholder="Ej. 2001" />
+            </label>
+            <label className="campo">Fecha de ingreso<input type="date" value={form.fecha_ingreso || ''} onChange={set('fecha_ingreso')} /></label>
+          </div>
+          {!operativo && (
+            <div className="campo">
+              <span>Correo corporativo</span>
+              <div className="ms-buscar">
+                <input type="email" value={form.email} onChange={set('email')} placeholder="nombre@o-tek.com" disabled={accesoProtegido}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && graph) { e.preventDefault(); buscarMicrosoft() } }} />
+                <button className="btn ef-sincronizar" onClick={buscarMicrosoft} type="button"
+                  disabled={!graph || ms.buscando || accesoProtegido || !(form.email || '').includes('@')}
+                  title={graph ? 'Trae nombre, puesto, jefe, sede y foto desde Microsoft 365'
+                    : 'La conexión con Microsoft (Graph) no está configurada en este servidor'}>
+                  <RefreshCw size={15} className={ms.buscando ? 'girando' : ''} /> {ms.buscando ? 'Sincronizando…' : 'Sincronizar datos'}
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="ef-fila3">
+            <label className="campo">Puesto<input value={form.puesto || ''} onChange={set('puesto')} placeholder="Ej. Supervisor de manufactura" list="ef-puestos" autoComplete="off" />
+              <datalist id="ef-puestos">{puestos.map((x) => <option key={x} value={x} />)}</datalist></label>
+            {ops ? (
+              <label className="campo">Área
+                <select value={areaSel ? areaSel.nombre : ''} className={areaSel ? '' : 'falta'}
+                  onChange={(e) => setForm((f) => ({ ...f, departamento: e.target.value, ...(e.target.value ? {} : { grupo_id: '' }) }))}>
+                  <option value="">{form.departamento && !areaSel ? `Sin área (antes: ${form.departamento})` : 'Sin área'}</option>
+                  {areasSede.map((a) => <option key={a.id} value={a.nombre}>{a.nombre}</option>)}
+                </select>
+              </label>
+            ) : (
+              <label className="campo">Departamento
+                <select value={departamentos.includes(form.departamento) ? form.departamento : ''} onChange={set('departamento')}>
+                  <option value="">{form.departamento && !departamentos.includes(form.departamento) ? `Elige (antes: ${form.departamento})` : 'Selecciona…'}</option>
+                  {departamentos.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="campo">Sede
+              <select value={form.sede_id || ''} onChange={cambiarSede} disabled={!puedeCambiarSede}
+                title={puedeCambiarSede ? undefined : 'Solo un super administrador puede cambiar a un empleado de sede.'}>
+                <option value="">Selecciona…</option>
+                {sedes.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="ef-fila3">
+            {ops && (
+              <label className="campo">Grupo
+                <select value={form.grupo_id} onChange={elegirGrupo} disabled={!areaSel}>
+                  <option value="">{areaSel ? 'Sin grupo' : 'Elige primero el área'}</option>
+                  {grupos.map((g) => <option key={g.id} value={g.id}>{g.nombre}</option>)}
+                </select>
+              </label>
+            )}
+            {encargados ? (
+              <div className="campo"><span>{encargados.length > 1 ? 'Encargados (aprueban)' : 'Encargado (aprueba)'}</span>
+                <div className={`ef-fijo ${encargados.length ? '' : 'vacio'}`} title={encargados.map((x) => x.nombre).join(', ') || undefined}>
+                  <span>{encargados.length ? encargados.map((x) => x.nombre).join(', ') : 'Sin encargado'}</span></div>
+              </div>
+            ) : !operativo ? (
+              <div className={`campo ${ops ? '' : 'ef-span2'}`}><span>Jefe directo (aprueba)</span>
+                <div className={`ef-fijo ${jefeActual ? '' : 'vacio'}`} title="Se llena desde Microsoft al sincronizar">
+                  <span>{jefeActual ? jefeActual.nombre : 'Sin jefe'}</span><Cloud size={12} className="ef-fijo-ico" /></div>
+              </div>
+            ) : (
+              <label className="campo">Jefe directo (aprueba)
+                <select value={form.jefe_id} onChange={set('jefe_id')}>
+                  <option value="">Sin jefe</option>
+                  {jefes.map((x) => <option key={x.id} value={x.id}>{x.nombre}{x.puesto ? ` — ${x.puesto}` : ''}</option>)}
+                </select>
+              </label>
+            )}
+            {grupoSel ? (
+              <div className="campo"><span>Turno (el de su grupo)</span>
+                <div className="ef-fijo"><span>{turnos.find((t) => t.id === turnoGrupo)?.nombre || 'Hoy descansa'}</span></div>
+              </div>
+            ) : (
+              <label className="campo">Turno
+                <select value={form.turno_id} onChange={set('turno_id')}>
+                  <option value="">Sin turno</option>
+                  {(turnosTipo.some((t) => String(t.id) === String(form.turno_id)) || !form.turno_id ? turnosTipo : turnos)
+                    .map((t) => <option key={t.id} value={t.id}>{t.nombre} ({t.hora_entrada.slice(0, 5)}-{t.hora_salida.slice(0, 5)} · {t.horas_jornada} h)</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+          {['medico', 'caseta'].includes(form.rol) && (
+            <div className="alerta warn" style={{ margin: 0 }}>
+              {form.rol === 'medico' ? 'El médico de planta' : 'El personal de caseta'} no pide vacaciones ni permisos en SIP-O: solo usa su apartado
+              ({form.rol === 'medico' ? 'Consultas médicas' : 'Caseta'}).
+            </div>
+          )}
           {inicial.id && (
-            <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+            <small className="ef-confirmo">
               {inicial.datos_confirmados
                 ? `Confirmó sus datos personales el ${new Date(`${inicial.datos_confirmados.slice(0, 19)}Z`).toLocaleDateString('es-MX')}`
                 : 'Aún no ha confirmado sus datos personales'}
-            </div>
+            </small>
           )}
-        </div>
-        <div className="emp-cab-acciones">
-          {fotoActual
-            ? <button type="button" className="btn btn-sm" onClick={() => { setFoto(null); setQuitarFoto(true) }}>Quitar foto</button>
-            : <span className="muted" style={{ fontSize: 11 }}>La foto se carga desde Microsoft</span>}
-          <label className="checkbox"><input type="checkbox" checked={form.activo} onChange={set('activo')} disabled={accesoProtegido} /> Activo</label>
         </div>
       </div>
 
-      <section className="emp-seccion">
-        <h4><KeyRound size={15} /> Cuenta y acceso</h4>
-        {accesoProtegido && (
-          <div className="alerta" style={{ marginBottom: 10 }}>
-            Es un super administrador: puedes cambiar sus datos laborales y de vacaciones, pero su acceso (tipo de usuario, correos y si está activo) solo lo cambia otro super administrador.
-          </div>
-        )}
-        <div className="form-grid">
-        <div className="campo full">
-          <span>Correo corporativo {['planta', 'caseta'].includes(form.rol) && <span className="muted">(opcional; p. ej. supervisores)</span>}</span>
-          <div className="ms-buscar">
-            <input type="email" value={form.email} onChange={set('email')} placeholder="nombre@o-tek.com" disabled={accesoProtegido}
-              onKeyDown={(e) => { if (e.key === 'Enter' && graph) { e.preventDefault(); buscarMicrosoft() } }} />
-            {graph && !accesoProtegido && (
-              <button className="btn" onClick={buscarMicrosoft} disabled={ms.buscando} type="button">
-                <Search size={15} /> {ms.buscando ? 'Buscando…' : 'Buscar en Microsoft'}
+      {accesoProtegido && (
+        <div className="alerta" style={{ margin: '10px 0 0' }}>
+          Es un super administrador: puedes cambiar sus datos laborales y de vacaciones, pero su acceso (tipo de usuario, correos y si está activo) solo lo cambia otro super administrador.
+        </div>
+      )}
+      {ms.error && <div className="alerta error" style={{ margin: '10px 0 0' }}>{ms.error}</div>}
+      {r && (
+        <div className="ms-resultado" style={{ marginTop: 10 }}>
+          <Avatar usuario={{ nombre: r.nombre }} src={r.foto} tam={56} />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 600 }}>{r.nombre}</div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              {[r.puesto, r.departamento, r.numero_empleado && `No. ${r.numero_empleado}`].filter(Boolean).join(' · ')}
+            </div>
+            <div style={{ fontSize: 12, marginTop: 4 }}>
+              {r.jefe
+                ? <>Jefe en Microsoft: <b>{r.jefe.nombre}</b>{' '}
+                  {r.jefe_id ? '✓ asignado' : r.jefe_registrado_id ? '(registrado, pero no está marcado como jefe)' : '(aún no está registrado en SIP-O)'}</>
+                : 'Sin jefe en Microsoft'}
+            </div>
+            {r.jefe && !r.jefe_id && r.jefe.email && (
+              <button className="btn btn-sm" type="button" style={{ marginTop: 6 }} onClick={() => registrarJefe()} disabled={registrando}>
+                <UserPlus size={14} />{' '}
+                {registrando ? 'Registrando…' : r.jefe_registrado_id ? `Marcar a ${r.jefe.nombre.split(' ')[0]} como jefe y asignarlo` : `Registrar a ${r.jefe.nombre.split(' ')[0]} como jefe desde Microsoft`}
               </button>
             )}
-          </div>
-          {!graph && (
-            <span className="muted" style={{ fontSize: 11 }}>
-              Para cargar los datos y la foto desde Microsoft, configura MICROSOFT_GRAPH_ENABLED (ver docs/MICROSOFT_ENTRA.md).
-            </span>
-          )}
-        </div>
-        <label className="campo">Correo personal (opcional)
-          <input type="email" value={form.email_personal || ''} onChange={set('email_personal')} placeholder="nombre@gmail.com" disabled={accesoProtegido} />
-          <span className="muted" style={{ fontSize: 11 }}>
-            También sirve para iniciar sesión. Los avisos van al correo corporativo; si no tiene, a este.
-          </span>
-        </label>
-        <label className="campo">Número de nómina
-          <input value={form.numero_empleado} onChange={set('numero_empleado')} placeholder="Ej. 2001" />
-          <span className="muted" style={{ fontSize: 11 }}>También sirve para iniciar sesión.</span>
-        </label>
-        {ms.error && <div className="full alerta error">{ms.error}</div>}
-        {r && (
-          <div className="full ms-resultado">
-            <Avatar usuario={{ nombre: r.nombre }} src={r.foto} tam={56} />
-            <div style={{ flex: 1 }}>
-              <div style={{ fontWeight: 600 }}>{r.nombre}</div>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {[r.puesto, r.departamento, r.numero_empleado && `No. ${r.numero_empleado}`].filter(Boolean).join(' · ')}
-              </div>
+            {r.tiene_reportes && <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>Tiene personas a cargo en Microsoft: se marcó "Es jefe".</div>}
+            {r.ubicacion && (
               <div style={{ fontSize: 12, marginTop: 4 }}>
-                {r.jefe
-                  ? <>Jefe en Microsoft: <b>{r.jefe.nombre}</b>{' '}
-                    {r.jefe_id ? '✓ asignado' : r.jefe_registrado_id ? '(registrado, pero no está marcado como jefe)' : '(aún no está registrado en SIP-O)'}</>
-                  : 'Sin jefe en Microsoft'}
+                Ubicación del trabajo: <b>{r.ubicacion}</b>{' '}
+                {!r.sede_id
+                  ? <span className="muted">(no coincide con ninguna de tus sedes: se conserva la sede elegida)</span>
+                  : inicial.id ? (Number(r.sede_id) !== Number(form.sede_id) && <span className="muted">(se conserva su sede actual; cámbiala abajo si es necesario)</span>)
+                    : '→ sede asignada'}
               </div>
-              {r.jefe && !r.jefe_id && r.jefe.email && (
-                <button className="btn btn-sm" type="button" style={{ marginTop: 6 }} onClick={() => registrarJefe()} disabled={registrando}>
-                  <UserPlus size={14} />{' '}
-                  {registrando ? 'Registrando…' : r.jefe_registrado_id ? `Marcar a ${r.jefe.nombre.split(' ')[0]} como jefe y asignarlo` : `Registrar a ${r.jefe.nombre.split(' ')[0]} como jefe desde Microsoft`}
-                </button>
-              )}
-              {r.tiene_reportes && <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>Tiene personas a cargo en Microsoft: se marcó "Es jefe".</div>}
-              {r.ubicacion && (
-                <div style={{ fontSize: 12, marginTop: 4 }}>
-                  Ubicación del trabajo: <b>{r.ubicacion}</b>{' '}
-                  {!r.sede_id
-                    ? <span className="muted">(no coincide con ninguna de tus sedes: se conserva la sede elegida)</span>
-                    : inicial.id ? (Number(r.sede_id) !== Number(form.sede_id) && <span className="muted">(se conserva su sede actual; cámbiala abajo si es necesario)</span>)
-                      : '→ sede asignada'}
-                </div>
-              )}
-              {!r.cuenta_habilitada && <div className="alerta warn" style={{ margin: '6px 0 0' }}>La cuenta está deshabilitada en Microsoft.</div>}
-              {r.ya_registrado_id && r.ya_registrado_id !== inicial.id && (
-                <div className="alerta warn" style={{ margin: '6px 0 0' }}>Este empleado ya está registrado en el sistema.</div>
-              )}
-            </div>
-            <span className="chip-ms"><Cloud size={11} /> Datos de Microsoft</span>
+            )}
+            {!r.cuenta_habilitada && <div className="alerta warn" style={{ margin: '6px 0 0' }}>La cuenta está deshabilitada en Microsoft.</div>}
+            {r.ya_registrado_id && r.ya_registrado_id !== inicial.id && (
+              <div className="alerta warn" style={{ margin: '6px 0 0' }}>Este empleado ya está registrado en el sistema.</div>
+            )}
           </div>
-        )}
-        <label className="campo">Tipo de usuario
-          <select value={form.rol} onChange={set('rol')} disabled={accesoProtegido}>
-            {Object.entries(ROLES).filter(([k]) => soySuper || accesoProtegido || k !== 'superadmin').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          {form.rol === 'superadmin' && <span className="muted" style={{ fontSize: 11 }}>Acceso total, incluida la configuración de Microsoft.</span>}
-          {form.rol === 'administrador' && <span className="muted" style={{ fontSize: 11 }}>Solo Ajustes de su sede: grupos, turnos, festivos y configuración. No ve empleados ni solicitudes de otros.</span>}
-        </label>
-        <div className="campo emp-nota">
-          <span>Contraseña</span>
-          <span>
-            {inicial.id
-              ? 'Para dar una nueva contraseña usa "Restablecer contraseña" en la lista de empleados.'
-              : 'Al guardar se genera una contraseña temporal de 6 dígitos que el empleado deberá cambiar en su primer inicio de sesión.'}
-            {form.microsoft_oid && <><br />Cuenta de Microsoft vinculada.</>}
-          </span>
+          <span className="chip-ms"><Cloud size={11} /> Datos de Microsoft</span>
         </div>
-        </div>
-      </section>
+      )}
 
-      <section className="emp-seccion">
-        <h4><UserRound size={15} /> Datos personales</h4>
+      {/* Después, lo complementario: datos personales y contacto de emergencia */}
+      <section className="ef-sec">
+        <h4 className="ef-sec-tit"><span><UserRound size={14} /></span> Datos personales y contacto</h4>
         <div className="form-grid">
-        <label className="campo full">Nombre completo<input value={form.nombre} onChange={set('nombre')} /></label>
         <label className="campo">Fecha de nacimiento (cumpleaños)
           <input type="date" value={form.fecha_nacimiento || ''} onChange={set('fecha_nacimiento')} />
           <span className="muted" style={{ fontSize: 11 }}>En el calendario todos ven solo el día y el mes, nunca el año.</span>
         </label>
         <label className="campo">Teléfono<input type="tel" value={form.telefono || ''} onChange={set('telefono')} placeholder="Ej. 55 1234 5678" /></label>
-        <label className="campo full">Dirección<input value={form.direccion || ''} onChange={set('direccion')} placeholder="Calle, número, colonia, ciudad" /></label>
+        <label className="campo">Correo personal (opcional)
+          <input type="email" value={form.email_personal || ''} onChange={set('email_personal')} placeholder="nombre@gmail.com" disabled={accesoProtegido} />
+          <span className="muted" style={{ fontSize: 11 }}>También sirve para iniciar sesión, igual que el número de nómina.</span>
+        </label>
+        <label className="campo">Dirección<input value={form.direccion || ''} onChange={set('direccion')} placeholder="Calle, número, colonia, ciudad" /></label>
         <label className="campo">Contacto de emergencia (nombre)<input value={form.contacto_nombre || ''} onChange={set('contacto_nombre')} placeholder="Ej. María López (esposa)" /></label>
         <label className="campo">Número de contacto<input type="tel" value={form.contacto_telefono || ''} onChange={set('contacto_telefono')} placeholder="Ej. 55 8765 4321" /></label>
-        <div className="full muted" style={{ fontSize: 11 }}>
-          El empleado también puede actualizar estos datos desde <b>Mi información</b>; cada 6 meses se le pide confirmarlos al iniciar sesión.
-        </div>
         </div>
       </section>
 
-      <section className="emp-seccion">
-        <h4><Briefcase size={15} /> Datos laborales</h4>
+      {/* Al final: cuenta, acceso y permisos en el sistema */}
+      <section className="ef-sec">
+        <h4 className="ef-sec-tit"><span><KeyRound size={14} /></span> Cuenta y permisos</h4>
         <div className="form-grid">
-        <label className="campo">Sede
-          <select value={form.sede_id || ''} onChange={cambiarSede} disabled={!puedeCambiarSede}>
-            <option value="">Selecciona…</option>
-            {sedes.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+        <label className="campo">Tipo de usuario
+          <select value={valorTipo} onChange={cambiarTipoUsuario} disabled={accesoProtegido}>
+            {Object.entries(ROLES).filter(([k]) => soySuper || accesoProtegido || k !== 'superadmin').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {tiposUsuario.some((t) => !t.sistema) && (
+              <optgroup label="Creados por GH">
+                {tiposUsuario.filter((t) => !t.sistema).map((t) => <option key={t.id} value={`t${t.id}`}>{t.nombre}</option>)}
+              </optgroup>
+            )}
           </select>
-          <span className="muted" style={{ fontSize: 11 }}>
-            {puedeCambiarSede
-              ? 'Se toma de la "Ubicación del trabajo" de Microsoft. Turnos, grupos y jefe son de esta sede.'
-              : 'Solo un super administrador puede cambiar a un empleado de sede.'}
-          </span>
+          {form.rol === 'superadmin' && <span className="muted" style={{ fontSize: 11 }}>Acceso total, incluida la configuración de Microsoft.</span>}
+          {form.rol === 'administrador' && <span className="muted" style={{ fontSize: 11 }}>Solo Ajustes de su sede: grupos, turnos, festivos y configuración. No ve empleados ni solicitudes de otros.</span>}
         </label>
-        <label className="campo">Fecha de ingreso<input type="date" value={form.fecha_ingreso || ''} onChange={set('fecha_ingreso')} /></label>
-        <label className="campo">Puesto<input value={form.puesto || ''} onChange={set('puesto')} /></label>
-        <label className="campo">Departamento
-          <select value={departamentos.includes(form.departamento) ? form.departamento : ''} onChange={set('departamento')}>
-            <option value="">{form.departamento && !departamentos.includes(form.departamento) ? `Elige (antes: ${form.departamento})` : 'Selecciona…'}</option>
-            {departamentos.map((d) => <option key={d} value={d}>{d}</option>)}
-          </select>
-        </label>
-        <label className="campo">Jefe directo (aprueba sus solicitudes)
-          <select value={form.jefe_id} onChange={set('jefe_id')}>
-            <option value="">Sin jefe</option>
-            {jefes.map((j) => <option key={j.id} value={j.id}>{j.nombre}{j.puesto ? ` — ${j.puesto}` : ''}</option>)}
-          </select>
-        </label>
-        <label className="campo">Tipo de jornada
-          <select value={form.tipo_jornada_id || ''} onChange={set('tipo_jornada_id')}>
-            <option value="">{form.rol === 'planta' ? 'La de planta de su sede' : 'La de oficina de su sede'}</option>
-            {jornadas.map((j) => (
-              <option key={j.id} value={j.id}>{j.nombre} · {j.horas_dia} h · {j.usa_ciclo_grupo ? 'ciclo del grupo' : 'L-V'}</option>
-            ))}
-          </select>
-          <span className="muted" style={{ fontSize: 11 }}>Define horas por día, bloque mínimo y cómo se cuentan sus días hábiles.</span>
-        </label>
-        <label className="campo">Turno
-          <select value={form.turno_id} onChange={set('turno_id')}>
-            <option value="">Sin turno</option>
-            {turnos.map((t) => <option key={t.id} value={t.id}>{t.nombre} ({t.hora_entrada.slice(0, 5)}-{t.hora_salida.slice(0, 5)})</option>)}
-          </select>
-        </label>
-        {form.rol === 'planta' ? (
-          <label className="campo">Grupo
-            <select value={form.grupo_id} onChange={set('grupo_id')}>
-              <option value="">Sin grupo</option>
-              {grupos.map((g) => <option key={g.id} value={g.id}>{g.nombre}</option>)}
-            </select>
-          </label>
-        ) : <div className="emp-hueco" />}
-        {['medico', 'caseta'].includes(form.rol) ? (
-          <div className="full alerta warn" style={{ margin: 0 }}>
-            {form.rol === 'medico' ? 'El médico de planta' : 'El personal de caseta'} no pide vacaciones ni permisos en SIP-O: solo usa su apartado
-            ({form.rol === 'medico' ? 'Consultas médicas' : 'Caseta'}).
-          </div>
-        ) : (
-        <label className="campo full">Días de vacaciones disponibles (opcional)
-          <input type="number" min="0" step="0.5" value={form.dias_disponibles ?? ''} onChange={set('dias_disponibles')}
-            placeholder={saldoActual ? `Actualmente ${num(saldoActual.total)}` : 'Ej. 18'} style={{ maxWidth: 220 }} />
-          <span className="muted" style={{ fontSize: 11 }}>
-            {saldoActual && saldoActual.detalle ? `Hoy: ${saldoActual.detalle}. ` : ''}
-            Se llenan primero en el periodo actual (hasta sus días de ley) y el resto en el anterior.
-            {inicial.id ? ' Vacío: sin cambios.' : ' Vacío: los días completos según su antigüedad.'}
-          </span>
-        </label>
-        )}
-        <div className="full muted" style={{ fontSize: 12 }}>
-          {form.rol === 'planta'
-            ? 'Planta: días de 12 h (año 1 = 8 días). Al menos una vez por periodo debe tomar 4 días seguidos.'
-            : 'Oficinas / administrador: días de 8 h (año 1 = 12 días). Al menos una vez por periodo debe tomar 6 días seguidos.'}
-        </div>
-        </div>
-      </section>
-
-      <section className="emp-seccion">
-        <h4><ShieldCheck size={15} /> Permisos en el sistema</h4>
-        <div className="emp-permisos">
-          <label className="checkbox">
-            <input type="checkbox" checked={form.es_jefe} onChange={set('es_jefe')} /> Es jefe (puede aprobar y ver a su equipo)
-          </label>
-          {form.rol !== 'medico' && (
-            <label className="checkbox">
-              <input type="checkbox" checked={!!form.puede_consultas} onChange={set('puede_consultas')} /> Puede registrar consultas médicas e incapacidades
-            </label>
-          )}
-          {SALIDAS_EQUIPO && !['medico', 'caseta'].includes(form.rol) && (
-            <label className="checkbox">
-              <input type="checkbox" checked={!!form.puede_ti} onChange={set('puede_ti')} /> TI: puede revisar (sellar o rechazar) las salidas de equipo de cómputo
-            </label>
-          )}
-        </div>
-        {soySuper && form.rol === 'gerencia_gh' ? (
-          <div className="campo">
+        {soySuper && form.rol === 'gerencia_gh' && (
+          <div className="campo full">
             <span>Sedes adicionales que gestiona (Gerencia GH)</span>
             <div className="sedes-admin">
               {sedes.filter((x) => x.id !== sedeId).map((x) => (
@@ -588,8 +902,10 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
               {sedes.length < 2 && <span className="muted" style={{ fontSize: 11 }}>Solo existe una sede.</span>}
             </div>
           </div>
-        ) : null}
+        )}
+        </div>
       </section>
+      </div>
       {error && <div className="alerta error">{error}</div>}
       {temporalJefe && <PasswordTemporal usuario={temporalJefe} onClose={() => setTemporalJefe(null)} />}
     </Modal>
@@ -620,7 +936,7 @@ function PasswordTemporal({ usuario, onClose }) {
 function Saldos({ usuario, onClose }) {
   const [periodos, setPeriodos] = useState([])
   const [edit, setEdit] = useState(null)
-  const cargar = () => api('/periodos', { query: { usuario_id: usuario.id } }).then(setPeriodos).catch((e) => alert(e.message))
+  const cargar = () => api('/periodos', { query: { usuario_id: usuario.id } }).then(setPeriodos).catch((e) => avisar(e.message, { tipo: 'error' }))
   useEffect(() => { cargar() }, [])
 
   async function guardar() {
@@ -629,7 +945,7 @@ function Saldos({ usuario, onClose }) {
       setEdit(null)
       cargar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 
@@ -644,11 +960,12 @@ function Saldos({ usuario, onClose }) {
                 <td>{p.nombre}</td>
                 <td>{p.numero}</td>
                 <td>{p.dias_ley}</td>
-                <td>{num(p.dias_total)} d <span className="muted">({num(p.horas_total)} h)</span></td>
-                <td>{num(p.dias_validado + p.dias_solicitado + p.dias_borrador)} d</td>
-                <td><b>{num(p.dias_disponible)} d</b></td>
-                <td style={{ color: p.dias_perdidos > 0 ? 'var(--danger)' : undefined }}>{p.dias_perdidos > 0 ? `${num(p.dias_perdidos)} d` : '—'}</td>
-                <td style={{ color: p.vigente ? '' : 'var(--danger)' }}>{fmtFecha(p.fecha_vencimiento, false)}</td>
+                <td>{p.saldo_en_horas ? <>{num(p.horas_total)} h <span className="muted">({num(p.dias_total)} d)</span></>
+                  : <>{num(p.dias_total)} d <span className="muted">({num(p.horas_total)} h)</span></>}</td>
+                <td>{cantSaldo(p.saldo_en_horas, p.horas_validado + p.horas_solicitado + p.horas_borrador, p.dias_validado + p.dias_solicitado + p.dias_borrador, true)}</td>
+                <td><b>{cantSaldo(p.saldo_en_horas, p.horas_disponible, p.dias_disponible, true)}</b></td>
+                <td style={{ color: p.dias_perdidos > 0 ? 'var(--danger)' : undefined }}>{p.dias_perdidos > 0 ? cantSaldo(p.saldo_en_horas, p.horas_perdidas, p.dias_perdidos, true) : '—'}</td>
+                <td style={{ color: p.vigente || p.futuro ? '' : 'var(--danger)' }}>{fmtFecha(p.fecha_vencimiento, false)}</td>
                 <td>
                   {edit?.id === p.id
                     ? <label className="checkbox" style={{ fontSize: 12 }} title="Ya tomó sus días seguidos fuera de SIP-O (p. ej. antes de usarlo): no se le exigirán en este periodo">
@@ -694,7 +1011,7 @@ function RestablecerVarios({ usuarios, onClose }) {
   const [copiado, setCopiado] = useState(false)
 
   async function aplicar() {
-    if (!window.confirm(`¿Restablecer la contraseña de ${usuarios.length} empleado(s)? Sus contraseñas actuales dejarán de funcionar y se cerrarán sus sesiones.`)) return
+    if (!await confirmar(`¿Restablecer la contraseña de ${usuarios.length} empleado(s)? Sus contraseñas actuales dejarán de funcionar y se cerrarán sus sesiones.`, { peligro: true })) return
     setError('')
     setOcupado(true)
     try {

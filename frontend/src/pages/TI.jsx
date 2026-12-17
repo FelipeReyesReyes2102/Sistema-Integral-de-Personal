@@ -5,6 +5,7 @@ import FirmaPad from '../components/FirmaPad'
 import FormatoEquipo from '../components/FormatoEquipo'
 import Modal from '../components/Modal'
 import TablaSalidas from '../components/TablaSalidas'
+import { avisar } from '../components/Dialogos'
 
 const FILTROS = {
   revision_ti: 'Por revisar (autorizadas por el jefe)',
@@ -34,7 +35,7 @@ export default function TI() {
       cargar()
       window.dispatchEvent(new Event('pendientes:refrescar'))
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 

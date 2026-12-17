@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { api } from '../api'
 import SedeActual from '../components/SedeActual'
 import { fmtFecha } from '../utils'
+import { confirmar } from '../components/Dialogos'
 
 const APLICA = { todos: 'Todos', oficina: 'Solo oficinas', planta: 'Solo planta' }
 
@@ -32,7 +33,7 @@ export default function Festivos() {
   }
 
   async function borrar(f) {
-    if (!window.confirm(`¿Eliminar ${f.nombre}?`)) return
+    if (!await confirmar(`¿Eliminar ${f.nombre}?`, { peligro: true })) return
     await api(`/festivos/${f.id}`, { method: 'DELETE' })
     cargar()
   }

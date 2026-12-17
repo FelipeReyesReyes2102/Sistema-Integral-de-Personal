@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useAuth } from '../auth'
-import { esAdmin, fmtFecha, num, parseISO } from '../utils'
+import { cantSaldo, enHoras, esAdmin, fmtFecha, num, parseISO } from '../utils'
 import FormularioOtek, { Campo } from './FormularioOtek'
 import SelectorJefe from './SelectorJefe'
 
@@ -9,6 +9,7 @@ import SelectorJefe from './SelectorJefe'
 export default function VacacionesModal({ periodos, usuarioId, empleado, solicitud, inicial, onClose, onSaved }) {
   const vigentes = periodos.filter((p) => p.vigente || p.id === solicitud?.periodo_id)
   const conSaldo = vigentes.filter((p) => p.horas_disponible > 0)
+  const enH = enHoras(null, periodos)  // política de horas activa: saldo en horas
   // Con saldo en varios periodos, por defecto modo General ('') : primero los días del periodo más antiguo
   let periodoInicial
   if (solicitud?.periodo_id) periodoInicial = solicitud.periodo_id
@@ -18,7 +19,7 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
     periodo_id: periodoInicial,
     fecha_inicio: solicitud?.fecha_inicio || inicial?.fecha_inicio || '',
     fecha_fin: solicitud?.fecha_fin || inicial?.fecha_fin || '',
-    comentario: solicitud?.comentario || '',
+    comentario: solicitud?.comentario || inicial?.comentario || '',
     aprobador_id: solicitud?.aprobador_id || null,
   })
   const [firma, setFirma] = useState(null)
@@ -119,13 +120,13 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
 
       {mostrarPeriodo && (
         <Campo label="Periodo" full
-          ayuda={porVencer ? `Te quedan ${num(porVencer.dias_disponible)} día(s) del ${porVencer.nombre}; vencen el ${fmtFecha(porVencer.fecha_vencimiento, false)}.` : null}>
+          ayuda={porVencer ? `Te quedan ${cantSaldo(enH, porVencer.horas_disponible, porVencer.dias_disponible)} del ${porVencer.nombre}; vencen el ${fmtFecha(porVencer.fecha_vencimiento, false)}.` : null}>
           <select value={form.periodo_id} onChange={set('periodo_id')}>
             {conSaldo.length > 1 && (
-              <option value="">General · {num(conSaldo.reduce((t, p) => t + p.dias_disponible, 0))} día(s) · primero el periodo más antiguo</option>
+              <option value="">General · {cantSaldo(enH, conSaldo.reduce((t, p) => t + p.horas_disponible, 0), conSaldo.reduce((t, p) => t + p.dias_disponible, 0))} · primero el periodo más antiguo</option>
             )}
             {vigentes.map((p) => (
-              <option key={p.id} value={p.id}>{p.nombre} · {num(p.dias_disponible)} día(s) · vence {fmtFecha(p.fecha_vencimiento, false)}</option>
+              <option key={p.id} value={p.id}>{p.nombre} · {cantSaldo(enH, p.horas_disponible, p.dias_disponible)} · vence {fmtFecha(p.fecha_vencimiento, false)}</option>
             ))}
           </select>
         </Campo>
@@ -166,7 +167,9 @@ export default function VacacionesModal({ periodos, usuarioId, empleado, solicit
               : <div><b>{nDias}</b> día{nDias === 1 ? '' : 's'} laborable{nDias === 1 ? '' : 's'} <span className="muted">({num(nHoras)} h)</span></div>}
             {calc && (
               <div className="muted">
-                Saldo {num(calc.dias_disponible)} d{restante !== null && <> · te quedarán <b>{num(restante)} d</b></>}
+                {enH
+                  ? <>Saldo {num(calc.horas_disponible)} h · te quedarán <b>{num(calc.horas_disponible - calc.horas)} h</b></>
+                  : <>Saldo {num(calc.dias_disponible)} d{restante !== null && <> · te quedarán <b>{num(restante)} d</b></>}</>}
               </div>
             )}
           </>

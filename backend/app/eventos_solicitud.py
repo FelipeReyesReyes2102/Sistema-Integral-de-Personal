@@ -64,10 +64,11 @@ def _registrar(session: Session, _ctx):
                 continue
             if (j := _cambio(obj, "aprobado_jefe_id")) and j[1] and obj.estado == SOLICITADO:
                 agregar(obj, "aprobada_jefe", obj.estado, obj.estado)
-        elif isinstance(obj, PasoSolicitud) and "permiso" in obj.__dict__ and obj.permiso is not None:
+        elif isinstance(obj, PasoSolicitud):
+            reg = obj.__dict__.get("permiso") or obj.__dict__.get("vacacion")
             c = _cambio(obj, "estado")
-            if c and c[1] == "aprobado" and obj.permiso.estado == SOLICITADO:
-                agregar(obj.permiso, "paso_aprobado", SOLICITADO, SOLICITADO, obj.etiqueta)
+            if reg is not None and c and c[1] == "aprobado" and reg.estado == SOLICITADO:
+                agregar(reg, "paso_aprobado", SOLICITADO, SOLICITADO, obj.etiqueta)
 
     for obj in session.deleted:
         if type(obj) in TIPOS:

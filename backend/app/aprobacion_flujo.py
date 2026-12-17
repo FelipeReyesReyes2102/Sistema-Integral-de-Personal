@@ -78,7 +78,7 @@ def contenido(tipo: str, reg) -> dict:
     from .config import settings
     if settings.microsoft_frontend_url:
         base["enlace"] = settings.microsoft_frontend_url.rstrip("/") + "/aprobaciones"
-    if tipo == "permisos" and reg.pasos:  # cadena de aprobación: la tarjeta va a quien aprueba el paso actual
+    if getattr(reg, "pasos", None):  # cadena de aprobación: la tarjeta va a quien aprueba el paso actual
         from . import flujos
         base["correoJefe"] = flujos.correos_actuales(reg) or base["correoJefe"]
     if tipo == "vacaciones":
@@ -155,19 +155,20 @@ def _encolar(session: Session, _ctx):
         session.info["aprobacion_cola"] = True
 
 
-def reencolar(db: Session, permiso: Permiso):
+def reencolar(db: Session, registro):
     """Cadena de aprobación: el paso nuevo va a Teams con otra tarjeta y otro token (la decisión anterior ya no sirve)."""
     from . import flujos, lotes
-    if lotes.es_secundario(permiso):
+    if lotes.es_secundario(registro):
         return
-    sede = permiso.usuario.sede_id if permiso.usuario else None
-    paso = flujos.actual(permiso)
-    if paso is None or not canal_activo(db, sede, "permisos"):
+    tipo = _tipo_de(registro)
+    sede = registro.usuario.sede_id if registro.usuario else None
+    paso = flujos.actual(registro)
+    if paso is None or not canal_activo(db, sede, tipo):
         return
-    s = db.scalar(select(SolicitudAprobacion).where(SolicitudAprobacion.tipo == "permisos",
-                                                    SolicitudAprobacion.registro_id == permiso.id))
+    s = db.scalar(select(SolicitudAprobacion).where(SolicitudAprobacion.tipo == tipo,
+                                                    SolicitudAprobacion.registro_id == registro.id))
     if s is None:
-        s = SolicitudAprobacion(sede_id=sede, tipo="permisos", registro_id=permiso.id, creado=ahora())
+        s = SolicitudAprobacion(sede_id=sede, tipo=tipo, registro_id=registro.id, creado=ahora())
         db.add(s)
     s.token, s.estado, s.intentos, s.paso = secrets.token_urlsafe(24), "pendiente", 0, paso.orden
     s.error = s.decision_nota = s.enviado = s.resuelto = None
@@ -212,7 +213,7 @@ def _enviar(db: Session, s: SolicitudAprobacion) -> int:
         s.estado = "cerrada"  # se resolvió o canceló antes de enviarse
         return 0
     from . import flujos
-    if s.tipo == "permisos" and not flujos.acepta_teams(reg):
+    if not flujos.acepta_teams(reg):
         s.estado = "cerrada"  # ese paso de la cadena se aprueba en SIP-O
         return 0
     if not canal or not canal.activo or not canal.flujo_url:
@@ -313,7 +314,7 @@ def aplicar(db: Session, s: SolicitudAprobacion, canal: CanalAprobacion, reg, it
         return nota(f"Decisión ignorada: {correo_resp or 'quien respondió'} no puede aprobar esta solicitud en SIP-O.")
     comentario = _valor_campo(f.get("Comentario"))
     from . import flujos
-    if s.tipo == "permisos" and not flujos.acepta_teams(reg):
+    if not flujos.acepta_teams(reg):
         return nota("Decisión ignorada: este paso de la cadena de aprobación se resuelve en SIP-O.")
     asignar_actor(db, revisor, "Teams (Power Automate)")
     token = s.token
@@ -333,8 +334,7 @@ def aplicar(db: Session, s: SolicitudAprobacion, canal: CanalAprobacion, reg, it
     final, pide_motivo, otros = True, False, []
     antes = lotes.punto(reg) if s.tipo == "permisos" else None
     if nuevo == RECHAZADO:
-        if s.tipo == "permisos":
-            flujos.rechazar(reg, revisor, "teams", comentario)
+        flujos.rechazar(reg, revisor, "teams", comentario)
         reg.estado, reg.revisado_por_id, reg.fecha_revision = nuevo, revisor.id, datetime.now()
         pide_motivo = aplicar_rechazo_teams(reg, comentario)
         if s.tipo == "permisos":

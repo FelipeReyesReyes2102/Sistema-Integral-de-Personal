@@ -51,3 +51,21 @@ def test_api_turno_con_dias_y_especial():
     # Horario efectivo del propio usuario (su turno de oficina)
     h = c.get("/api/turnos/horario", params={"fecha": "2026-10-16"}).json()
     assert h["turno"] and h["entrada"]
+
+
+def test_api_turno_fijo_o_variable():
+    c = TestClient(app)
+    assert c.post("/api/auth/login-json", json={"usuario": "admin@empresa.com", "password": "Admin123"}).status_code == 200
+    c.headers["X-CSRF-Token"] = c.cookies["sip_csrf"]
+    base = {"hora_entrada": "08:30", "hora_salida": "17:30", "horas_jornada": 8}
+    # Fijo: pide los días y las horas por semana
+    assert c.post("/api/turnos", json={**base, "nombre": "Fijo sin días", "fijo": True, "horas_semana": 40}).status_code == 422
+    assert c.post("/api/turnos", json={**base, "nombre": "Fijo sin horas", "fijo": True, "dias_fijos": [0, 1]}).status_code == 422
+    r = c.post("/api/turnos", json={**base, "nombre": "Oficina fija", "fijo": True, "dias_fijos": [4, 0, 1, 2, 3, 9],
+                                    "horas_semana": 42.5, "en_rol": False})
+    assert r.status_code == 201, r.text
+    t = r.json()
+    assert t["fijo"] and t["dias_fijos"] == [0, 1, 2, 3, 4] and t["horas_semana"] == 42.5
+    # Variable: los días los da el rol; horas_semana es el mínimo por semana
+    r = c.put(f"/api/turnos/{t['id']}", json={**base, "nombre": "Oficina fija", "fijo": False, "dias_fijos": [0], "horas_semana": 36})
+    assert r.status_code == 200 and not r.json()["fijo"] and r.json()["dias_fijos"] == [] and r.json()["horas_semana"] == 36

@@ -69,7 +69,7 @@ def out(s: SalidaEquipo) -> SalidaEquipoOut:
 def puede_ver(user: Usuario, s: SalidaEquipo) -> bool:
     sede = s.usuario.sede_id if s.usuario else None
     from .services import es_jefe_de
-    return (s.usuario_id == user.id or s.aprobador_id == user.id or es_jefe_de(user, s.usuario)
+    return (s.usuario_id == user.id or s.aprobador_id == user.id or es_jefe_de(user, s.usuario, ver=True)
             or admin_permite(user, sede) or ((user.puede_ti or user.rol == "caseta") and user.sede_id == sede))
 
 

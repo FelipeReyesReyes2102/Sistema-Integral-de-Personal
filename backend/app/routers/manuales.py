@@ -4,7 +4,8 @@ El índice de manuales usa esta lista para mostrar solo los de la persona que ti
 """
 from fastapi import APIRouter, Depends
 
-from ..models import ROL_ADMINISTRADOR, ROL_CASETA, ROL_SUPERADMIN, ROLES_SIN_VACACIONES, Usuario, es_admin, es_medico
+from ..accesos import permisos, puede
+from ..models import ROL_CASETA, ROL_SUPERADMIN, Usuario
 from ..security import get_current_user
 
 router = APIRouter(prefix="/api/manuales", tags=["manuales"])
@@ -19,19 +20,19 @@ PRESENTACIONES = {
 
 
 def permitidos(u: Usuario) -> list[str]:
-    """Manuales según lo que usa cada persona."""
+    """Manuales según lo que usa cada persona (funciones de su tipo de usuario)."""
     if u.rol == ROL_SUPERADMIN:
         return list(MANUALES)
     p = []
-    if u.rol not in ROLES_SIN_VACACIONES:
+    if puede(u, "solicitudes.vacaciones", "solicitudes.permisos"):
         p.append("empleado")
-    if u.es_jefe or es_admin(u):
+    if u.es_jefe or puede(u, "aprobaciones.sede"):
         p.append("jefe")
-    if es_admin(u) or u.rol == ROL_ADMINISTRADOR:
+    if puede(u, "aprobaciones.sede", "empleados.ver") or any(f.startswith("configuracion.") for f in permisos(u)):
         p.append("gh")
     if u.rol == ROL_CASETA:
         p.append("caseta")
-    if es_medico(u):
+    if puede(u, "consultas.registrar"):
         p.append("servicio-medico")
     return p
 

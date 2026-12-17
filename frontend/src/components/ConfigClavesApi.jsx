@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Ban, Copy, Plug, Plus } from 'lucide-react'
 import { api } from '../api'
+import { confirmar } from './Dialogos'
 
 const fecha = (iso) => (iso ? new Date(iso + 'Z').toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : '—')
 
@@ -25,7 +26,7 @@ export default function ConfigClavesApi() {
     } catch (e) { setError(e.message) } finally { setOcupado(false) }
   }
   async function revocar(c) {
-    if (!window.confirm(`La aplicación «${c.nombre}» dejará de poder consultar SIP-O de inmediato. Esto no se puede deshacer (tendrías que crear una clave nueva). ¿Revocar?`)) return
+    if (!await confirmar(`La aplicación «${c.nombre}» dejará de poder consultar SIP-O de inmediato. Esto no se puede deshacer (tendrías que crear una clave nueva). ¿Revocar?`, { peligro: true })) return
     try { await api(`/claves-api/${c.id}`, { method: 'DELETE' }); cargar() } catch (e) { setError(e.message) }
   }
   const base = `${window.location.origin}/api/externa/v1`

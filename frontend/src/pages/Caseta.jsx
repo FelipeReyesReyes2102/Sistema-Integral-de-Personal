@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlarmClock, Ban, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, DoorOpen, Footprints, Hourglass, Laptop, MessageSquare, RefreshCw, Search, Send, X, XCircle } from 'lucide-react'
+import { AlarmClock, Ban, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, DoorOpen, Footprints, Hourglass, Laptop, LogOut, MessageSquare, RefreshCw, Search, Send, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { MODO_CASETA } from '../appCaseta'
 import { CasetaEquipos } from '../components/CasetaEscaneo'
 import CasetaAccesos from '../components/CasetaAccesos'
+import CasetaSalidaTarde, { minutosDespues } from '../components/CasetaSalidaTarde'
 import Avatar from '../components/Avatar'
 import BuscadorPaciente from '../components/BuscadorPaciente'
 import EnPlantaCaseta from '../components/EnPlantaCaseta'
 import Modal from '../components/Modal'
 import { CATEGORIAS, MESES, SALIDAS_EQUIPO, datosEmp, fmtFecha, noEmp } from '../utils'
+import { confirmar, avisar } from '../components/Dialogos'
 
 const ahoraHHMM = () => new Date().toTimeString().slice(0, 5)
 const minutos = (a, b) => {
@@ -43,7 +45,7 @@ function EquiposHoy() {
       await api(`/equipos/${s.id}/${que}`, { method: 'POST' })
       cargar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
   if (!lista.length && !error) return null
@@ -243,7 +245,7 @@ function UsoPermiso({ p, ocupado, onUsar }) {
   )
 }
 
-function PermisosHoy({ onSolicitar, pendientesIds = [] }) {
+function PermisosHoy({ onSolicitar, onSalidaTarde, pendientesIds = [] }) {
   const [datos, setDatos] = useState(null)
   const [buscar, setBuscar] = useState('')
   const [error, setError] = useState('')
@@ -341,7 +343,12 @@ function PermisosHoy({ onSolicitar, pendientesIds = [] }) {
                   </div>
                 ))}
               </div>
-              <div>
+              <div className="fila" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {e.salida_hoy && minutosDespues(e.salida_hoy) > 0 && (
+                  <button className="btn btn-sm" title="Sale después de su horario" onClick={() => onSalidaTarde(e)}>
+                    <LogOut size={14} /> Salida tarde
+                  </button>
+                )}
                 {pendientesIds.includes(e.id)
                   ? <span className="muted" style={{ fontSize: 12 }}>Ya tiene solicitud de ingreso hoy</span>
                   : (
@@ -567,6 +574,7 @@ export default function Caseta() {
   const tab = elegida
   useEffect(() => { api('/politica').then((p) => setQr(!!p.caseta_qr)).catch(() => {}) }, [])
   const [seleccion, setSeleccion] = useState(null)
+  const [salidaTarde, setSalidaTarde] = useState(null) // persona que sale después de su horario
   const [lista, setLista] = useState([])
   const [aviso, setAviso] = useState(null)
   const previos = useRef({})
@@ -588,12 +596,12 @@ export default function Caseta() {
   }, [])
 
   async function cancelar(r) {
-    if (!window.confirm(`¿Cancelar la solicitud de ingreso de ${r.nombre}?`)) return
+    if (!await confirmar(`¿Cancelar la solicitud de ingreso de ${r.nombre}?`, { peligro: true })) return
     try {
       await api(`/caseta/retardos/${r.id}/cancelar`, { method: 'POST' })
       cargar()
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 
@@ -614,11 +622,12 @@ export default function Caseta() {
         </div>
       )}
       <Pendientes lista={lista} onCancelar={cancelar} />
-      {tab === 'accesos' ? <CasetaAccesos qr={qr} onSolicitar={solicitar} />
+      {tab === 'accesos' ? <CasetaAccesos qr={qr} onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} />
         : tab === 'equipos' ? <>{SALIDAS_EQUIPO && <EquiposHoy />}<CasetaEquipos qr={qr} /></>
         : tab === 'hoy'
-        ? <><PermisosAutorizados onSolicitar={solicitar} pendientesIds={lista.filter((r) => ['solicitado', 'validado'].includes(r.estado)).map((r) => r.usuario_id)} /></>
+        ? <><PermisosAutorizados onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} pendientesIds={lista.filter((r) => ['solicitado', 'validado'].includes(r.estado)).map((r) => r.usuario_id)} /></>
         : null}
+      {salidaTarde && <CasetaSalidaTarde persona={salidaTarde} onCerrar={() => setSalidaTarde(null)} />}
       {seleccion && (
         <Modal titulo="Solicitar ingreso por retardo" onClose={() => setSeleccion(null)} ancho>
           <Retardos lista={lista} inicial={seleccion} onRegistrado={cargar} soloFormulario />

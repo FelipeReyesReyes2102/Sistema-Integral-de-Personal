@@ -58,6 +58,36 @@ def crear_jornadas_base(db: Session, sede: Sede):
         for nombre, horas, bloque, ciclo in JORNADAS_BASE:
             db.add(TipoJornada(sede_id=sede.id, nombre=nombre, horas_dia=horas, bloque_minimo=bloque, usa_ciclo_grupo=ciclo))
         db.commit()
+    crear_tipos_empleado(db, sede)
+    crear_politicas_horas(db, sede)
+
+
+def crear_tipos_empleado(db: Session, sede: Sede):
+    """Tipos de empleado base de la sede (Administrativo y Operaciones) si aún no los tiene."""
+    from .models import TIPOS_EMPLEADO, TipoEmpleado
+    tienen = {t.clave for t in sede.tipos_empleado}
+    nuevos = [TipoEmpleado(sede_id=sede.id, clave=c, nombre=n, operativo=(c == "operaciones"))
+              for c, n in sorted(TIPOS_EMPLEADO.items(), key=lambda x: x[0] != "administrativo") if c not in tienen]
+    if nuevos:
+        sede.tipos_empleado.extend(nuevos)
+        db.commit()
+
+
+def crear_politicas_horas(db: Session, sede: Sede) -> bool:
+    """Las políticas de conversión por horas de la sede (una por tipo de empleado) si aún no las tiene. Operaciones
+    arranca como la equivalencia de la sede; administrativo, en días. Devuelve si creó alguna."""
+    from .migraciones import NOMBRE_POLITICA_HORAS
+    from .models import PoliticaHoras
+    tienen = {p.tipo_empleado for p in sede.politicas_horas}
+    tipos = {**{c: NOMBRE_POLITICA_HORAS[c] for c in NOMBRE_POLITICA_HORAS},
+             **{t.clave: NOMBRE_POLITICA_HORAS.get(t.clave) or f"Conversión por horas · {t.nombre}" for t in sede.tipos_empleado}}
+    nuevas = [PoliticaHoras(sede_id=sede.id, tipo_empleado=t, nombre=nombre,
+                            activa=bool(sede.equivalencia_horas) and t == "operaciones", horas_por_dia=8)
+              for t, nombre in tipos.items() if t not in tienen]
+    if nuevas:
+        sede.politicas_horas.extend(nuevas)
+        db.commit()
+    return bool(nuevas)
 
 
 def jornada_por_defecto(db: Session, sede_id: int | None, rol: str) -> int | None:
@@ -81,11 +111,22 @@ def sedes_administradas(db: Session, user: Usuario) -> set[int] | None:
 
 
 def admin_permite(user: Usuario, sede_id: int | None) -> bool:
-    """¿Este administrador puede gestionar a la gente de esa sede?"""
+    """¿Este administrador (GH, Gerencia GH o super administrador, por rol) puede gestionar a la gente de esa sede?
+    Para revisar una función del tipo de usuario usa `gestiona`."""
+    return es_admin(user) and en_alcance(user, sede_id)
+
+
+def gestiona(user: Usuario, sede_id: int | None, *funciones: str) -> bool:
+    """¿Tiene alguna de las funciones (Configuración → Tipos de usuario) y la sede está en su alcance?"""
+    from .accesos import puede
+    return puede(user, *funciones) and en_alcance(user, sede_id)
+
+
+def en_alcance(user: Usuario, sede_id: int | None) -> bool:
+    """¿La sede está en el alcance del usuario? Su sede; Gerencia GH, también las que le asignaron; el super
+    administrador, todas. No revisa permisos: solo sedes."""
     if user.rol == ROL_SUPERADMIN:
         return True
-    if not es_admin(user):
-        return False
     if sede_id == user.sede_id:
         return True
     if user.rol != ROL_GERENCIA_GH:

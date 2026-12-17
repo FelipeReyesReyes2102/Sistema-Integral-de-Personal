@@ -21,7 +21,8 @@ from ..models import ROLES_ADMIN, es_admin, es_medico  # noqa: F401
 from ..schemas import ConsultaIn, ConsultaOut, ConsultaResumenOut, PacienteOut
 from ..security import auditar, get_current_user, require_medico
 from ..services import empleado_visible
-from ..sedes import Alcance, admin_permite, alcance, normalizar, sedes_visibles
+from ..accesos import puede
+from ..sedes import Alcance, alcance, gestiona, normalizar, sedes_visibles
 
 router = APIRouter(prefix="/api/consultas", tags=["servicio médico"])
 
@@ -50,7 +51,7 @@ def _administrativo(c: ConsultaMedica) -> ConsultaOut:
 def _vista(user: Usuario, c: ConsultaMedica):
     if _puede_ver_detalle(user, c):
         return _completo(c)
-    if admin_permite(user, c.paciente.sede_id if c.paciente else None):
+    if gestiona(user, c.paciente.sede_id if c.paciente else None, "consultas.resumen"):
         return _administrativo(c)
     return _resumen(c)
 
@@ -68,11 +69,12 @@ def _puede_ver_detalle(user: Usuario, c: ConsultaMedica) -> bool:
     if c.paciente_id == user.id:
         return True
     sede = c.paciente.sede_id if c.paciente else None
-    return es_medico(user) and user.sede_id == sede
+    return puede(user, "consultas.registrar") and user.sede_id == sede
 
 
 def _sedes_atendidas(db: Session, medico: Usuario) -> set[int | None]:
-    """El médico atiende a su sede; GH / Gerencia GH / super admin con permiso, a las sedes que administran."""
+    """El médico atiende a su sede; GH / Gerencia GH / super admin con permiso, a las sedes que administran (alcance
+    por rol, como en sedes.py)."""
     if es_admin(medico):
         return {x.id for x in sedes_visibles(db, medico)} | {medico.sede_id}
     return {medico.sede_id}
@@ -107,7 +109,8 @@ def listar(usuario_id: int | None = None, desde: date | None = None, hasta: date
     - `usuario_id`: consultas de un colaborador (jefe/administrador: solo resumen).
     """
     stmt = select(ConsultaMedica).order_by(ConsultaMedica.fecha.desc(), ConsultaMedica.hora_inicio.desc())
-    if todos and (es_medico(user) or es_admin(user)):
+    servicio_medico = puede(user, "consultas.registrar", "consultas.resumen")
+    if todos and servicio_medico:
         stmt = stmt.join(Usuario, Usuario.id == ConsultaMedica.paciente_id).where(alc.filtro(Usuario.sede_id))
         if rol or q:
             if rol:
@@ -115,9 +118,9 @@ def listar(usuario_id: int | None = None, desde: date | None = None, hasta: date
             if q:
                 like = f"%{q.strip()}%"
                 stmt = stmt.where(or_(Usuario.nombre.ilike(like), Usuario.numero_empleado.ilike(like)))
-    elif (es_medico(user) or es_admin(user)) and usuario_id:
+    elif servicio_medico and usuario_id:
         paciente = db.get(Usuario, usuario_id)
-        if not paciente or not (alc.permite(paciente.sede_id) or admin_permite(user, paciente.sede_id)):
+        if not paciente or not (alc.permite(paciente.sede_id) or gestiona(user, paciente.sede_id, "consultas.resumen")):
             raise HTTPException(404, "Empleado no encontrado")
         stmt = stmt.where(ConsultaMedica.paciente_id == usuario_id)  # historial del paciente
     else:
@@ -149,7 +152,7 @@ def bitacora(desde: date | None = None, hasta: date | None = None, q: str | None
              db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     """Bitácora del servicio médico: quién registró, modificó o eliminó cada consulta e incapacidad, y quién validó
     o rechazó las incapacidades. La ven quienes registran consultas (y GH) de las sedes que atienden."""
-    if not (es_medico(user) or es_admin(user)):
+    if not puede(user, "consultas.registrar", "consultas.resumen"):
         raise HTTPException(403, "Solo el servicio médico y GH pueden ver la bitácora de consultas.")
     pacientes_ids = select(Usuario.id).where(Usuario.sede_id.in_([x for x in _sedes_atendidas(db, user) if x is not None] or [-1]))
     eventos = [e for e in EVENTOS if not tipo or e.startswith(tipo)]
@@ -199,7 +202,7 @@ def bitacora(desde: date | None = None, hasta: date | None = None, q: str | None
 def detalle(cid: int, request: Request, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     c = db.get(ConsultaMedica, cid)
     sede = c.paciente.sede_id if c and c.paciente else None
-    if not c or not (_puede_ver_detalle(user, c) or admin_permite(user, sede)):
+    if not c or not (_puede_ver_detalle(user, c) or gestiona(user, sede, "consultas.resumen")):
         raise HTTPException(404, "Consulta no encontrada")
     if _puede_ver_detalle(user, c):
         return _completo(c)

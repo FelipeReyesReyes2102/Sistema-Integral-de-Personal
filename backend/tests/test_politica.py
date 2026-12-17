@@ -1,4 +1,4 @@
-"""Política de vacaciones y permisos por sede, tipos de jornada y roles GH / Gerencia GH."""
+"""Política de vacaciones y permisos por sede, turnos con sus reglas y roles GH / Gerencia GH."""
 from datetime import date, timedelta
 
 from dateutil.relativedelta import relativedelta
@@ -27,7 +27,7 @@ def entrar(usuario, pwd, sede=None):
 
 
 def preparar():
-    """Super administrador, sede Bogotá (creada por la API, con sus jornadas base) y su GH."""
+    """Super administrador, sede Bogotá (creada por la API) y su GH."""
     with SessionLocal() as db:
         if not db.query(Usuario).filter(Usuario.email == "super.pol@o-tek.com").first():
             db.add(Usuario(numero_empleado="SP-1", nombre="Super Política", email="super.pol@o-tek.com", rol="superadmin",
@@ -51,31 +51,32 @@ def preparar():
     return su, bog
 
 
-def test_politica_por_sede_y_jornadas():
+def test_politica_por_sede_y_turnos():
     su, bog = preparar()
     gh = entrar("gh.bog@o-tek.com", "Clave12345")
     pol = gh.get("/api/politica").json()
     assert pol["sede_nombre"] == "O-Tek Colombia - Bogotá" and pol["meses_vigencia"] == 18
-    assert [j["nombre"] for j in pol["jornadas"]] == ["Oficina", "Planta 12 h"]
+    assert "jornadas" not in pol and all(t["nombre"] != "Planta 10 h" for t in pol["turnos"])
 
     # Bogotá: 24 meses de vigencia, 5 días de anticipación, sin home office y días completos (no equivalencia)
     r = gh.put("/api/politica", json={"meses_vigencia": 24, "equivalencia_horas": False, "dias_anticipacion": 5,
                                       "tipos_permiso": ["llegada_tarde", "salida_temprana"], "home_office_max_dias": 10,
                                       "modulo_consultas": False, "modulo_cumpleanos": True})
     assert r.status_code == 200 and r.json()["tipos_permiso"] == ["llegada_tarde", "salida_temprana"]
-    # Jornada propia de la sede: turnos de 10 h con bloque mínimo de 5 días
-    r = gh.post("/api/jornadas", json={"nombre": "Planta 10 h", "horas_dia": 10, "bloque_minimo": 5, "usa_ciclo_grupo": False})
-    assert r.status_code == 201
-    jid = r.json()["id"]
+    # Turno propio de la sede: 10 h de lunes a viernes con bloque mínimo de 5 días
+    r = gh.post("/api/turnos", json={"nombre": "Planta 10 h", "hora_entrada": "07:00", "hora_salida": "17:00", "horas_jornada": 10,
+                                     "bloque_minimo": 5, "fijo": True, "dias_fijos": [0, 1, 2, 3, 4], "horas_semana": 50})
+    assert r.status_code == 201, r.text
+    tid = r.json()["id"]
     # Tabla: 15 días por año
     gh.put("/api/reglas-antiguedad", json=[{"anios_desde": 1, "anios_hasta": 50, "dias": 15}])
 
     emp = {"numero_empleado": "BG-2", "nombre": "Operario Bogotá", "email": "op.bog@o-tek.com", "rol": "oficina",
-           "fecha_ingreso": (HOY - relativedelta(years=1, months=2)).isoformat(), "tipo_jornada_id": jid,
+           "fecha_ingreso": (HOY - relativedelta(years=1, months=2)).isoformat(), "turno_id": tid,
            "password": "Clave12345"}
     r = gh.post("/api/usuarios", json=emp)
     assert r.status_code == 201, r.text
-    assert r.json()["tipo_jornada_nombre"] == "Planta 10 h" and r.json()["sede_id"] == bog
+    assert r.json()["turno_nombre"] == "Planta 10 h" and r.json()["sede_id"] == bog
     with SessionLocal() as db:
         db.query(Usuario).filter(Usuario.numero_empleado == "BG-2").one().debe_cambiar_password = False
         db.commit()
@@ -106,5 +107,5 @@ def test_politica_por_sede_y_jornadas():
     # Un GH de otra sede no modifica la política de Bogotá (el selector se ignora)
     mx = entrar("admin@empresa.com", "Admin123", sede=bog)
     assert mx.get("/api/politica").json()["sede_nombre"] == "O-tek México"
-    # No se borra una jornada en uso
-    assert gh.delete(f"/api/jornadas/{jid}").status_code == 400
+    # Ya no hay tipos de jornada: sus reglas van en el turno
+    assert gh.post("/api/jornadas", json={"nombre": "X"}).status_code in (404, 405)

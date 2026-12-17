@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import Bitacora
-from ..security import require_admin
+from ..security import require_permiso
 from ..sedes import Alcance, alcance
 
 router = APIRouter(prefix="/api/bitacora", tags=["bitacora"])
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/bitacora", tags=["bitacora"])
 @router.get("")
 def listar(seccion: str, desde: date | None = None, hasta: date | None = None, q: str | None = None,
            accion: str | None = None, entidad: str | None = None, antes_de: int | None = None, limite: int = 50,
-           db: Session = Depends(get_db), _=Depends(require_admin), alc: Alcance = Depends(alcance)):
+           db: Session = Depends(get_db), _=Depends(require_permiso("bitacora.ver")), alc: Alcance = Depends(alcance)):
     if seccion not in ("configuracion", "vacaciones"):
         raise HTTPException(422, "Apartado no válido")
     limite = max(1, min(limite, 200))

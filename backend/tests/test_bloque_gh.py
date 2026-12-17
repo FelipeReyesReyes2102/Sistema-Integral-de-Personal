@@ -12,6 +12,9 @@ seed()
 def _limpio(email):
     with SessionLocal() as db:
         u = db.query(Usuario).filter(Usuario.email == email).one()
+        from app.models import PasoSolicitud  # SQLite no borra en cascada: sin esto quedan pasos huérfanos
+        ids = [s.id for s in db.query(SolicitudVacaciones).filter(SolicitudVacaciones.usuario_id == u.id)]
+        db.query(PasoSolicitud).filter(PasoSolicitud.vacacion_id.in_(ids)).delete()
         db.query(SolicitudVacaciones).filter(SolicitudVacaciones.usuario_id == u.id).delete()
         db.commit()
         return u.id

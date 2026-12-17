@@ -218,3 +218,27 @@ def test_retardo_autorizado_por_caseta_permite_el_ingreso_aunque_pase_el_tiempo(
         db.delete(p)
         u.turno_id = None
         db.commit()
+
+
+def test_caseta_deja_entrar_sin_permiso_con_su_motivo(monkeypatch):
+    from app.routers import caseta_accesos
+    cas = _caseta()
+    uid = _usuario("ana@empresa.com")
+    _sin_turno(uid)
+    monkeypatch.setattr(caseta_accesos, "decidir_acceso", lambda db, u, ahora, tipo: (None, False, "Llegó tarde sin permiso."))
+    r = cas.post("/api/caseta/accesos/empleado/revisar", json={"tipo": "entrada", "usuario_id": uid})
+    assert r.json()["puede_justificar"] is True
+    # Sin motivo (o muy corto) no pasa
+    assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid, "justificacion": "  ok "}).status_code == 422
+    r = cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid,
+                                                       "justificacion": "Lo autorizó su jefe por teléfono"})
+    assert r.status_code == 201, r.text
+    assert "Lo autorizó su jefe por teléfono" in r.json()["mensaje"]
+    with SessionLocal() as db:
+        m = db.query(MovimientoCaseta).filter(MovimientoCaseta.usuario_id == uid).one()
+        assert m.justificacion == "Lo autorizó su jefe por teléfono" and m.con_permiso
+    # Una salida que no procede no se puede justificar
+    monkeypatch.setattr(caseta_accesos, "decidir_acceso", lambda db, u, ahora, tipo: (None, False, "Sale antes de su hora."))
+    assert cas.post("/api/caseta/accesos/empleado/revisar", json={"tipo": "salida", "usuario_id": uid}).json()["puede_justificar"] is False
+    assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "salida", "usuario_id": uid, "justificacion": "Se siente mal"}).status_code == 422
+    _sin_turno(uid)

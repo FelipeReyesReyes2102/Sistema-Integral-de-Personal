@@ -16,12 +16,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import correo, horarios, reglas, tipos_permiso
+from ..tipos_permiso import SALIDA_EQUIPO
+from .. import asistencia, correo, horarios, reglas, tipos_permiso
 from ..busqueda import buscar_usuarios
 from ..database import SessionLocal, get_db
 from ..incapacidades import gh_de_sede
 from ..models import (
-    ROL_ADMIN, ROLES_ADMIN, EnvioSharePoint, MovimientoCaseta, ListaSharePoint, ROLES_SIN_VACACIONES, CANCELADO, ESTADOS_ACTIVOS, ROL_CASETA, SOLICITADO, TIPO_RETARDO, VALIDADO, NotificacionCorreo, Permiso, Usuario, es_admin,
+    ROL_ADMIN, ROLES_ADMIN, EnvioSharePoint, MovimientoCaseta, ListaSharePoint, ROLES_SIN_VACACIONES, SalidaTarde, CANCELADO, ESTADOS_ACTIVOS, ROL_CASETA, SOLICITADO, TIPO_RETARDO, VALIDADO, NotificacionCorreo, Permiso, Usuario, es_admin,
 )
 from ..security import ahora, auditar, get_current_user
 from ..sedes import ahora_en, sedes_visibles
@@ -32,12 +33,16 @@ router = APIRouter(prefix="/api/caseta", tags=["caseta"])
 
 
 def require_caseta(user: Usuario = Depends(get_current_user)) -> Usuario:
-    if user.rol != ROL_CASETA and not es_admin(user):
+    """Función «caseta.usar» (Configuración → Tipos de usuario). Lo que VE el rol caseta lo sigue limitando el
+    middleware de main.py y `solo_nombre`, por rol."""
+    from ..accesos import puede
+    if not puede(user, "caseta.usar"):
         raise HTTPException(403, "Solo el personal de caseta y GH pueden usar este apartado.")
     return user
 
 
 def _sedes(db: Session, user: Usuario) -> set[int | None]:
+    # Alcance por sedes (por rol, como en sedes.py): GH y Gerencia GH, sus sedes; los demás, la suya
     return {s.id for s in sedes_visibles(db, user)} | {user.sede_id} if es_admin(user) else {user.sede_id}
 
 
@@ -109,7 +114,7 @@ def hoy(fecha: date | None = None, db: Session = Depends(get_db), user: Usuario 
     """Permisos validados del día en la sede: por horas (con su horario) y por días (fuera de planta todo el día)."""
     dia = fecha or ahora_en(user.sede).date()
     usuarios = select(Usuario.id).where(Usuario.sede_id.in_([x for x in _sedes(db, user) if x is not None] or [-1]))
-    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= dia,
+    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo != SALIDA_EQUIPO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= dia,
                               func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= dia)
     filas = []
     for p in db.scalars(q):
@@ -140,7 +145,7 @@ def permisos_proximos(db: Session, user: Usuario) -> list[tuple[date, Permiso]]:
     ahora_local = ahora_en(user.sede).replace(tzinfo=None, second=0, microsecond=0)
     hoy, limite = ahora_local.date(), ahora_local + VENTANA_PROXIMOS
     usuarios = select(Usuario.id).where(Usuario.sede_id.in_([x for x in _sedes(db, user) if x is not None] or [-1]))
-    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= limite.date(),
+    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo != SALIDA_EQUIPO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= limite.date(),
                               func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= hoy)
     res = []
     for p in db.scalars(q):
@@ -173,7 +178,7 @@ def mes(anio: int, mes: int, db: Session = Depends(get_db), user: Usuario = Depe
         raise HTTPException(422, "Mes no válido")
     desde, hasta = date(anio, mes, 1), date(anio, mes, monthrange(anio, mes)[1])
     usuarios = select(Usuario.id).where(Usuario.sede_id.in_([x for x in _sedes(db, user) if x is not None] or [-1]))
-    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= hasta,
+    q = select(Permiso).where(Permiso.estado == VALIDADO, Permiso.tipo != SALIDA_EQUIPO, Permiso.usuario_id.in_(usuarios), Permiso.fecha <= hasta,
                               func.coalesce(Permiso.fecha_fin, Permiso.fecha) >= desde)
     por_dia: dict[date, list[dict]] = {}
     for p in db.scalars(q):
@@ -382,6 +387,95 @@ def retardos(fecha: date | None = None, db: Session = Depends(get_db), user: Usu
     q = (select(Permiso).where(Permiso.registrado_por_id.is_not(None), Permiso.fecha == dia, Permiso.usuario_id.in_(usuarios))
          .order_by(Permiso.hora_fin.desc()))
     return [_fila(db, p) for p in db.scalars(q)]
+
+
+class SalidaTardeIn(BaseModel):
+    usuario_id: int
+    hora_salida: time | None = None   # sin hora: la hora actual de la sede (la app no deja cambiarla)
+    motivo: str | None = Field(None, max_length=500)
+
+
+def _fila_salida(s: SalidaTarde) -> dict:
+    return {**_persona(s.usuario), "id": s.id, "fecha": s.fecha.isoformat(), "hora_turno": s.hora_turno.strftime("%H:%M"),
+            "hora_salida": s.hora_salida.strftime("%H:%M"), "minutos": s.minutos, "motivo": s.motivo,
+            "registrado_por": s.registrado_por.nombre if s.registrado_por else None}
+
+
+def fin_de_turno(emp: Usuario, momento: datetime, turno_en=None) -> tuple[date, datetime] | None:
+    """Día y hora de salida del turno que acaba de terminar (el de hoy o, si cruza la medianoche, el de ayer).
+    `turno_en(fecha)`: el turno que tenía cada día (el de ayer puede ser otro si su grupo cambió de turno)."""
+    mejor = None
+    for d in (momento.date(), momento.date() - timedelta(days=1)):
+        h = horarios.horario_de(turno_en(d) if turno_en else emp.turno, d)
+        if not h:
+            continue
+        fin = datetime.combine(d, h["salida"])
+        if h["salida"] <= h["entrada"]:
+            fin += timedelta(days=1)
+        if fin < momento and momento - fin <= timedelta(hours=12) and (mejor is None or fin > mejor[1]):
+            mejor = (d, fin)
+    return mejor
+
+
+@router.post("/salidas-tarde", status_code=201)
+def registrar_salida_tarde(data: SalidaTardeIn, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """Caseta registra que el empleado sale después de su horario. Solo queda el registro: no se aprueba ni se avisa."""
+    emp = db.get(Usuario, data.usuario_id)
+    if not emp or not emp.activo or emp.sede_id not in _sedes(db, user):
+        raise HTTPException(404, "Empleado no encontrado en tu sede.")
+    if emp.id == user.id:
+        raise HTTPException(422, "No puedes registrar tu propia salida tarde.")
+    if emp.rol in ROLES_SIN_VACACIONES:
+        raise HTTPException(422, "Al médico de planta y al personal de caseta no se les registran salidas tarde.")
+    if not emp.turno:
+        raise HTTPException(422, f"{emp.nombre} no tiene turno asignado: no se puede calcular la salida tarde. Pide a GH que le asigne uno.")
+    momento = ahora_en(emp.sede).replace(second=0, microsecond=0, tzinfo=None)
+    if data.hora_salida is not None:
+        momento = datetime.combine(momento.date(), data.hora_salida.replace(second=0, microsecond=0, tzinfo=None))
+    turno = fin_de_turno(emp, momento, asistencia.turno_del_dia(db, emp))
+    if not turno:
+        h = horarios.horario_de(emp.turno, momento.date())
+        raise HTTPException(422, f"No es salida tarde: su salida de hoy es a las {h['salida']:%H:%M}." if h else
+                            f"{emp.nombre} no tiene horario hoy.")
+    dia, fin = turno
+    previa = db.scalar(select(SalidaTarde).where(SalidaTarde.usuario_id == emp.id, SalidaTarde.fecha == dia,
+                                                 SalidaTarde.cancelado.is_(False)).limit(1))
+    if previa:
+        raise HTTPException(409, f"{emp.nombre} ya tiene registrada su salida tarde de ese día ({previa.hora_salida:%H:%M}).")
+    minutos = int((momento - fin).total_seconds() // 60)
+    s = SalidaTarde(sede_id=emp.sede_id, usuario_id=emp.id, fecha=dia, hora_turno=fin.time(), hora_salida=momento.time(),
+                    minutos=minutos, motivo=(data.motivo or "").strip() or None, registrado_por_id=user.id)
+    db.add(s)
+    db.flush()
+    auditar(db, "salida_tarde_registrada", usuario_id=emp.id, actor_id=user.id,
+            detalle=f"salida tarde {s.id} · {dia:%d/%m/%Y} salida {fin:%H:%M} salió {momento:%H:%M} ({minutos} min)")
+    db.commit()
+    return _fila_salida(s)
+
+
+@router.get("/salidas-tarde")
+def salidas_tarde(fecha: date | None = None, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """Salidas tarde registradas en caseta en el día (incluye las del turno de ayer que terminó de madrugada)."""
+    dia = fecha or ahora_en(user.sede).date()
+    sedes = [x for x in _sedes(db, user) if x is not None] or [-1]
+    q = (select(SalidaTarde).join(Usuario, Usuario.id == SalidaTarde.usuario_id)
+         .where(SalidaTarde.cancelado.is_(False), SalidaTarde.fecha.in_((dia, dia - timedelta(days=1))),
+                Usuario.sede_id.in_(sedes))
+         .order_by(SalidaTarde.creado.desc(), SalidaTarde.id.desc()))
+    return [_fila_salida(s) for s in db.scalars(q)
+            if s.fecha == dia or (s.hora_salida < s.hora_turno)]  # de ayer, solo si salió ya de madrugada
+
+
+@router.post("/salidas-tarde/{sid}/cancelar")
+def cancelar_salida_tarde(sid: int, db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    """Caseta corrige una salida tarde mal registrada."""
+    s = db.get(SalidaTarde, sid)
+    if not s or s.cancelado or s.usuario.sede_id not in _sedes(db, user):
+        raise HTTPException(404, "Salida tarde no encontrada")
+    s.cancelado = True
+    auditar(db, "salida_tarde_cancelada", usuario_id=s.usuario_id, actor_id=user.id, detalle=f"salida tarde {s.id}")
+    db.commit()
+    return _fila_salida(s)
 
 
 @router.post("/retardos/{pid}/cancelar")

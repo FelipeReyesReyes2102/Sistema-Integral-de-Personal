@@ -1,78 +1,99 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Check, Eye, PenLine, X } from 'lucide-react'
+import { Ban, Check, ChevronRight, ClipboardList, History, Inbox, Search, X } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
-import DetalleConsulta from '../components/DetalleConsulta'
+import Avatar from '../components/Avatar'
+import DetalleSolicitud, { estadoDe as estadoSol, normalizar, rango } from '../components/DetalleSolicitud'
 import FormatoEquipo from '../components/FormatoEquipo'
-import TablaSalidas from '../components/TablaSalidas'
+import IconoCategoria from '../components/IconoCategoria'
 import Modal from '../components/Modal'
 import {
-  ESTADOS, ESTADOS_INCAPACIDAD, ROLES, TIPOS_INCAPACIDAD, TIPOS_NOMINA, TIPOS_PERMISO_SOLICITABLES, fmtFecha,
-  SALIDAS_EQUIPO, esTI, nombreTipo, hhmm, num,
+  CATEGORIAS, DESVIACIONES, PERMISO_CAPA, TIPOS_INCAPACIDAD, TIPOS_NOMINA, fmtFecha,
+  SALIDAS_EQUIPO, esTI, nombreTipo, hhmm, num, vistasDesde, marcarVistas,
 } from '../utils'
+import { confirmar, avisar } from '../components/Dialogos'
+import { DeudaModal } from './HorasExtra'
 
 /**
- * Bandeja para aprobar o rechazar vacaciones, permisos e incapacidades.
- * modo="jefe": solicitudes donde el usuario es el jefe aprobador.
- * modo="admin": todas las solicitudes de la empresa.
+ * Por aprobar: dos pestañas, «Pendientes» (lo que espera mi respuesta) e «Historial» (lo ya resuelto).
+ * Una sola lista con vacaciones, home office, permisos e incapacidades: quién lo pidió, qué pidió, fechas y
+ * comentario, con Aprobar y Rechazar. Al hacer clic en una fila se abre una ventana con todo el detalle.
+ * modo="jefe": solicitudes donde el usuario es el jefe aprobador. modo="admin": las de todas sus sedes.
+ * modo="propio" (Mis solicitudes): lo que pidió el propio usuario, con quién lo aprueba y su estado (sin aprobar ni rechazar).
  */
-const PESTANAS = [
-  ['vacaciones', 'Vacaciones'], ['permisos', 'Permisos y home office'], ['incapacidades', 'Incapacidades'],
-  ['equipos', 'Salida de equipo'], ['consultas', 'Consultas médicas'],
+
+// Filtros por tipo (mismo color e icono que en el calendario)
+const TIPOS = [
+  { k: 'vacaciones', label: 'Vacaciones', cat: 'vacaciones', color: CATEGORIAS.vacaciones.color },
+  { k: 'home_office', label: 'Home office', cat: 'home_office', color: CATEGORIAS.home_office.color },
+  { k: 'permisos', label: 'Permisos', cat: 'permisos', color: PERMISO_CAPA.color },
+  { k: 'incapacidad', label: 'Incapacidades', cat: 'incapacidad', color: CATEGORIAS.incapacidad.color },
+  { k: 'equipo', label: 'Salida de equipo (F-630-03)', cat: 'equipo', color: CATEGORIAS.equipo.color },
 ]
 
 export default function Solicitudes({ modo = 'jefe' }) {
-  const [tab, setTab] = useState('vacaciones')
-  const [estado, setEstado] = useState('solicitado')
-  const [lista, setLista] = useState([])
-  const [buscar, setBuscar] = useState('')
+  const admin = modo === 'admin'
+  const propio = modo === 'propio'
+  const { user } = useAuth()  // en "Todas", las salidas de equipo solo las ve TI
+  const navigate = useNavigate()
+  const verEquipos = SALIDAS_EQUIPO && (propio || !admin || esTI(user))
+  const clases = ['vacaciones', 'permisos', 'incapacidades', ...(verEquipos ? ['equipos'] : [])]
+
+  const [pestana, setPestana] = useState('pendientes')
+  const [items, setItems] = useState(null)
+  const [error, setError] = useState('')
   const [tipo, setTipo] = useState('')
-  const [verConsulta, setVerConsulta] = useState(null)
+  const [buscar, setBuscar] = useState('')
+  const [estadoHist, setEstadoHist] = useState('')
+  const [anioHist, setAnioHist] = useState(new Date().getFullYear())
+  const [detalle, setDetalle] = useState(null)
   const [rechazo, setRechazo] = useState(null)
-  const [sinMotivo, setSinMotivo] = useState([])
   const [validarPermiso, setValidarPermiso] = useState(null)
   const [validarInc, setValidarInc] = useState(null)
   const [formatoEq, setFormatoEq] = useState(null)
-  const [firma, setFirma] = useState(null)
-
-  function verFirma(s) {
-    api(`/${tab}/${s.id}/firma`).then((r) => setFirma({ nombre: s.usuario_nombre, img: r.firma })).catch((e) => alert(e.message))
-  }
-  const [error, setError] = useState('')
-  const admin = modo === 'admin'
-  const { user } = useAuth()  // en "Todas", las salidas de equipo solo las ve TI
-  const navigate = useNavigate()
+  const [pendPropio, setPendPropio] = useState(0) // Mis solicitudes: cuántas esperan respuesta
+  // Mis solicitudes: lo que cambió desde la última vez que entré se marca; al entrar quedan vistas
+  const [vistoAntes] = useState(() => (propio ? vistasDesde(user) : ''))
+  useEffect(() => {
+    if (!propio) return
+    api('/pendientes').then((r) => { marcarVistas(user, r.ahora); window.dispatchEvent(new Event('pendientes:refrescar')) }).catch(() => {})
+  }, [propio])
+  const esNuevo = (it) => propio && !!vistoAntes && [it.s.fecha_revision, it.s.fecha_aprobado_jefe].some((f) => f && f.slice(0, 19) > vistoAntes)
 
   const cargar = () => {
     setError('')
-    setLista([])
-    if (tab === 'consultas') {
-      api('/consultas', { query: { todos: true } }).then(setLista).catch((e) => setError(e.message))
-      return
-    }
-    const query = admin ? { todos: true, estado } : { por_aprobar: true, estado }
-    if (tab === 'incapacidades' || tab === 'equipos') {
-      if (!query.estado) delete query.estado
-      api(`/${tab}`, { query }).then(setLista).catch((e) => setError(e.message))
-      return
-    }
-    if (tab === 'permisos' && tipo) query.tipo = tipo
-    api(`/${tab}`, { query }).then(setLista).catch((e) => setError(e.message))
+    setItems(null)
+    const pendientes = pestana === 'pendientes'
+    const query = propio ? {} : { ...(admin ? { todos: true } : { por_aprobar: true }), ...(pendientes ? { estado: 'solicitado' } : {}) }
+    Promise.all(clases.map((c) => api(`/${c}`, { query }).then((l) => agruparLotes(c, l).map((s) => normalizar(c, s)))
+      .catch((e) => { setError(e.message); return [] })))
+      .then((ls) => {
+        let todo = ls.flat()
+        // Historial: lo ya resuelto (y lo que aprobé como jefe y espera a GH)
+        if (propio) {
+          // Mis solicitudes: pendientes = enviadas sin respuesta y borradores; historial = lo ya resuelto
+          const espera = (it) => ['solicitado', 'borrador'].includes(it.s.estado)
+          todo = todo.filter((it) => espera(it) === pendientes)
+          if (pendientes) setPendPropio(todo.filter((it) => it.s.estado === 'solicitado').length)
+        } else if (!pendientes) todo = todo.filter((it) => !['solicitado', 'borrador'].includes(it.s.estado) || (!admin && it.s.falta_gh))
+        todo.sort((a, b) => (pendientes ? a.desde.localeCompare(b.desde) : b.desde.localeCompare(a.desde)))
+        setItems(todo)
+      })
   }
-  useEffect(cargar, [tab, estado, modo, tipo])
+  useEffect(cargar, [pestana, modo])
 
   // Accesos a planta negados en Teams sin motivo: hay que capturarlo aquí
-  const cargarSinMotivo = () => api('/permisos/motivos-pendientes').then(setSinMotivo).catch(() => {})
+  const [sinMotivo, setSinMotivo] = useState([])
+  const cargarSinMotivo = () => (propio ? null : api('/permisos/motivos-pendientes').then(setSinMotivo).catch(() => {}))
   useEffect(() => { cargarSinMotivo() }, [modo])
 
-  // Tipos de permiso de la sede (base y agregados por GH) para el filtro
-  const [tiposFiltro, setTiposFiltro] = useState(null)
-  useEffect(() => {
-    api('/politica').then((p) => p.permisos_tipos && setTiposFiltro(p.permisos_tipos.map((t) => [t.clave, t.nombre]))).catch(() => {})
-  }, [])
+  // Cancelaciones de solicitudes ya aprobadas: el empleado las pidió y me toca autorizarlas
+  const [cancelaciones, setCancelaciones] = useState([])
+  const cargarCancelaciones = () => (propio ? null : api('/cancelaciones').then(setCancelaciones).catch(() => {}))
+  useEffect(() => { cargarCancelaciones() }, [modo])
 
-  // Pendientes por pestaña (círculo rojo), se actualiza al aprobar/rechazar
+  // Total por revisar (círculo rojo de la pestaña), se actualiza al aprobar/rechazar
   const [pend, setPend] = useState({})
   useEffect(() => {
     const leer = () => api('/pendientes').then(setPend).catch(() => {})
@@ -80,16 +101,12 @@ export default function Solicitudes({ modo = 'jefe' }) {
     window.addEventListener('pendientes:refrescar', leer)
     return () => window.removeEventListener('pendientes:refrescar', leer)
   }, [])
-  // Al entrar se abre la primera pestaña que tiene algo por revisar
-  const [elegida, setElegida] = useState(false)
+  const totalPend = (propio ? pendPropio : admin ? pend.todas : pend.total) || 0
+  // Cambios desde la última vez (los da el servidor al entrar, antes de marcarlas como vistas)
+  const [nuevasHist, setNuevasHist] = useState(0)
   useEffect(() => {
-    if (elegida || !Object.keys(pend).length) return
-    setElegida(true)
-    const k = PESTANAS.map(([t]) => t).find((t) => t !== 'consultas' && cuenta(t) > 0)
-    if (k) setTab(k)
-  }, [pend])
-  const cuenta = (t) => ((admin ? pend[`todas_${t}`] : pend[t]) || 0) + (t === 'permisos' ? sinMotivo.length : 0)
-  const marca = (t) => cuenta(t) > 0 && <span className="badge tab-badge" title={`${cuenta(t)} por revisar`}>{cuenta(t)}</span>
+    if (propio && vistoAntes) api('/pendientes', { query: { vistas_desde: vistoAntes } }).then((r) => setNuevasHist(r.mis_cambios || 0)).catch(() => {})
+  }, [propio])
 
   async function ejecutar(ruta, body) {
     try {
@@ -97,245 +114,260 @@ export default function Solicitudes({ modo = 'jefe' }) {
       setRechazo(null)
       setValidarPermiso(null)
       setValidarInc(null)
+      setDetalle(null)
       cargar()
       cargarSinMotivo()
+      cargarCancelaciones()
       window.dispatchEvent(new Event('pendientes:refrescar'))
     } catch (e) {
-      alert(e.message)
+      avisar(e.message, { tipo: 'error' })
     }
   }
 
-  // Sin resultados: al ver solo lo pendiente se aclara que no hay nada por hacer
-  const vacio = estado === 'solicitado' && !buscar
-    ? <div className="vacio-ok"><b>No hay nada pendiente</b>Cuando alguien envíe una solicitud aparecerá aquí.</div>
-    : 'No hay solicitudes con estos filtros.'
-  const filtrada = agruparLotes(tab, lista).filter((s) => !buscar || (s.usuario_nombre || s.paciente_nombre)?.toLowerCase().includes(buscar.toLowerCase()))
+  const puedeActuar = (it) => !propio && it.s.estado === 'solicitado' && (admin || !it.s.falta_gh)
+  function aprobar(it) {
+    if (it.clase === 'permisos') setValidarPermiso(it.s)
+    else if (it.clase === 'incapacidades') setValidarInc({ i: it.s, fecha_inicio: it.s.fecha_inicio, fecha_fin: it.s.fecha_fin, comentario: '' })
+    else ejecutar(`/${it.clase}/${it.s.id}/validar`)
+  }
+  const rechazar = (it) => setRechazo({ it, motivo: '' })
+  const estadoDe = (it) => estadoSol(it, admin)
+
+  // Filtros: búsqueda, tipo y (en el historial) año y estado
+  const historial = pestana === 'historial'
+  const anios = useMemo(() => {
+    const s = new Set([new Date().getFullYear()])
+    for (const it of items || []) s.add(Number(it.desde.slice(0, 4)))
+    return [...s].sort((a, b) => b - a)
+  }, [items])
+  const base = (items || []).filter((it) => (!buscar || it.nombre?.toLowerCase().includes(buscar.toLowerCase()))
+    && (!historial || ((it.desde.startsWith(anioHist) || it.hasta?.startsWith(anioHist))
+      && (!estadoHist || (estadoHist === 'falta_gh' ? it.s.falta_gh : !it.s.falta_gh && it.s.estado === estadoHist)))))
+  const cuentaTipo = (k) => base.filter((it) => it.grupo === k).length
+  const lista = base.filter((it) => !tipo || it.grupo === tipo)
+  const tiposVisibles = TIPOS.filter((t) => (t.k !== 'equipo' || verEquipos) && (t.k !== 'salida_equipo' || cuentaTipo(t.k) > 0 || tipo === t.k))
+
+  // Mis solicitudes: horas que debo por permisos de reposición de tiempo (se pagan con tiempo por tiempo)
+  const [deuda, setDeuda] = useState(null)
+  const [verDeuda, setVerDeuda] = useState(false)
+  useEffect(() => { if (propio) api('/horas-extra/deuda').then(setDeuda).catch(() => {}) }, [propio])
+
+  const pestanas = [
+    ['pendientes', 'Pendientes', Inbox],
+    ['historial', 'Historial', History],
+  ]
 
   return (
-    <div className="card">
+    <div className="card apr">
+      {/* Mis solicitudes: el título va dentro de la tarjeta (la página no lleva encabezado) */}
+      {propio && (
+        <div className="apr-cab">
+          <span className="apr-cab-ico"><ClipboardList size={20} /></span>
+          <div>
+            <h2>Mis solicitudes</h2>
+            <p>Lo que has pedido: lo que espera respuesta y lo ya resuelto.</p>
+          </div>
+          {deuda?.debe > 0 && (
+            <button type="button" className="he-debe-btn" onClick={() => setVerDeuda(true)} title="Horas por reponer con tiempo por tiempo">
+              <IconoCategoria cat="hora_extra" size={15} /> Debes {num(deuda.debe)} h
+            </button>
+          )}
+        </div>
+      )}
+      {verDeuda && <DeudaModal persona={{ id: user.id, nombre: user.nombre }} titulo="Mis horas a deber" onClose={() => setVerDeuda(false)} />}
       <div className="pestanas" role="tablist">
-        {PESTANAS.filter(([k]) => (admin || k !== 'consultas') && (k !== 'equipos' || (SALIDAS_EQUIPO && (!admin || esTI(user))))).map(([k, t]) => (
-          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'activo' : ''} onClick={() => setTab(k)}>{t}{marca(k)}</button>
+        {pestanas.map(([k, t, Icono]) => (
+          <button key={k} role="tab" aria-selected={pestana === k} className={pestana === k ? 'activo' : ''} onClick={() => { setPestana(k); setTipo('') }}>
+            <Icono size={15} /> {t}
+            {k === 'historial' && propio && nuevasHist > 0 && <span className="badge tab-badge" title={`${nuevasHist} con cambios`}>{nuevasHist}</span>}
+            {k === 'pendientes' && totalPend > 0 && <span className="badge tab-badge" title={`${totalPend} ${propio ? 'esperando respuesta' : 'por revisar'}`}>{totalPend}</span>}
+          </button>
         ))}
       </div>
-      <div className="fila" style={{ marginBottom: 14 }}>
-        {tab !== 'consultas' && (
-          <select style={{ width: 180 }} value={estado} onChange={(e) => setEstado(e.target.value)}>
-            <option value="">Todos los estados</option>
-            {Object.entries(ESTADOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        )}
-        {tab === 'permisos' && (
-          <select style={{ width: 200 }} value={tipo} onChange={(e) => setTipo(e.target.value)}>
-            <option value="">Todos los tipos</option>
-            {(tiposFiltro || Object.entries(TIPOS_PERMISO_SOLICITABLES)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        )}
-        <input style={{ width: 220 }} placeholder="Buscar empleado…" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
-      </div>
-      {error && <div className="alerta error">{error}</div>}
-      {sinMotivo.length > 0 && (
-        <div className="alerta error">
-          <b>Falta el motivo de {sinMotivo.length === 1 ? 'un acceso negado' : `${sinMotivo.length} accesos negados`} en Teams.</b>{' '}
-          Teams no permite escribirlo; captúralo aquí para que caseta y GH sepan por qué no se dio el acceso.
-          {sinMotivo.map((s) => (
-            <div key={s.id} className="fila" style={{ marginTop: 6, gap: 8 }}>
-              <span>{s.usuario_nombre} · {fmtFecha(s.fecha)} · llegó {hhmm(s.hora_fin)}</span>
-              <button className="btn btn-sm" onClick={() => setRechazo({ s, motivo: '', capturar: true })}>Agregar motivo</button>
+
+      <>
+          {pestana === 'pendientes' && sinMotivo.length > 0 && (
+            <div className="alerta error">
+              <b>Falta el motivo de {sinMotivo.length === 1 ? 'un acceso negado' : `${sinMotivo.length} accesos negados`} en Teams.</b>{' '}
+              Teams no permite escribirlo; captúralo aquí para que caseta y GH sepan por qué no se dio el acceso.
+              {sinMotivo.map((s) => (
+                <div key={s.id} className="fila" style={{ marginTop: 6, gap: 8 }}>
+                  <span>{s.usuario_nombre} · {fmtFecha(s.fecha)} · llegó {hhmm(s.hora_fin)}</span>
+                  <button className="btn btn-sm" onClick={() => setRechazo({ it: { clase: 'permisos', s }, motivo: '', capturar: true })}>Agregar motivo</button>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
-      {tab === 'consultas' ? (
-        <div className="tabla-wrap">
-          <table className="tabla">
-            <thead><tr><th>Fecha</th><th>Paciente</th><th>Medicamento</th><th>Atendió</th><th /></tr></thead>
-            <tbody>
-              {filtrada.length === 0 && <tr><td colSpan={5} className="muted" style={{ textAlign: 'center' }}>Sin consultas</td></tr>}
-              {lista.filter((c) => !buscar || c.paciente_nombre?.toLowerCase().includes(buscar.toLowerCase())).map((c) => (
-                <tr key={c.id}>
-                  <td style={{ whiteSpace: 'nowrap' }}>{fmtFecha(c.fecha)} · {hhmm(c.hora_inicio)}</td>
-                  <td>{c.paciente_nombre}<div className="muted" style={{ fontSize: 12 }}>No. {c.paciente_numero} · {ROLES[c.paciente_rol]}</div></td>
-                  <td>{c.medicamentos?.map((m) => m.nombre).join(', ') || '—'}</td>
-                  <td className="muted">{c.medico_nombre}</td>
-                  <td><button className="icon-btn" title="Ver" onClick={() => setVerConsulta(c.id)}><Eye size={16} /></button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : tab === 'equipos' ? (
-        <>
-          <TablaSalidas lista={filtrada} vacio={vacio}
-            onFormato={(s) => setFormatoEq(s)}
-            acciones={(s) => s.estado === 'solicitado' && (
-              <span className="fila" style={{ display: 'inline-flex', gap: 6, flexWrap: 'nowrap' }}>
-                <button className="btn btn-sm btn-success" onClick={() => ejecutar(`/equipos/${s.id}/validar`)}><Check size={14} /> Autorizar</button>
-                <button className="btn btn-sm btn-danger" onClick={() => setRechazo({ s, motivo: '' })}><X size={14} /> Rechazar</button>
-              </span>
-            )} />
-          <p className="muted" style={{ fontSize: 12 }}>Formato F-630-03. Al autorizarla, TI puede revisarla (sellarla o rechazarla) antes de que el equipo salga; caseta registra la salida y el regreso.</p>
-        </>
-      ) : tab === 'incapacidades' ? (
-        <div className="tabla-wrap">
-          <table className="tabla">
-            <thead><tr><th>Empleado</th><th>Fechas</th><th>Días</th><th>Tipo</th><th>Folio / observaciones</th><th>Registró</th><th>Estado</th><th /></tr></thead>
-            <tbody>
-              {filtrada.length === 0 && <tr><td colSpan={8} className="muted" style={{ textAlign: 'center' }}>{vacio}</td></tr>}
-              {filtrada.map((i) => (
-                <tr key={i.id}>
-                  <td>{i.usuario_nombre}<div className="muted" style={{ fontSize: 12 }}>No. {i.usuario_numero}{i.usuario_departamento ? ` · ${i.usuario_departamento}` : ''}</div></td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    {fmtFecha(i.fecha_inicio)} → {fmtFecha(i.fecha_fin)}
-                    {i.fecha_inicio_original && (
-                      <div className="muted" style={{ fontSize: 11 }}>Médico: {fmtFecha(i.fecha_inicio_original)} → {fmtFecha(i.fecha_fin_original)}</div>
-                    )}
-                  </td>
-                  <td>{i.dias}{i.dias_original && i.dias_original !== i.dias && <div className="muted" style={{ fontSize: 11 }}>antes {i.dias_original}</div>}</td>
-                  <td>{TIPOS_INCAPACIDAD[i.tipo] || i.tipo}</td>
-                  <td className="muted">{i.folio || '—'}{i.observaciones && <div style={{ fontSize: 12 }}>{i.observaciones}</div>}</td>
-                  <td className="muted">{i.medico_nombre}</td>
-                  <td>
-                    <span className={`pill ${i.estado}`}>{ESTADOS_INCAPACIDAD[i.estado] || ESTADOS[i.estado]}</span>
-                    {i.estado !== 'solicitado' && i.revisado_por_nombre && <div className="muted" style={{ fontSize: 11 }}>{i.revisado_por_nombre}</div>}
-                    {i.estado === 'solicitado' && <div className="muted" style={{ fontSize: 11 }}>Valida: {i.aprobador_nombre || 'GH'}</div>}
-                    {i.motivo_rechazo && <div style={{ fontSize: 11, color: 'var(--danger)' }}>{i.motivo_rechazo}</div>}
-                  </td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    {i.estado === 'solicitado' && (
-                      <div className="fila" style={{ flexWrap: 'nowrap' }}>
-                        <button className="btn btn-sm btn-success"
-                          onClick={() => setValidarInc({ i, fecha_inicio: i.fecha_inicio, fecha_fin: i.fecha_fin, comentario: '' })}>
-                          <Check size={14} /> Validar
-                        </button>
-                        <button className="btn btn-sm btn-danger" onClick={() => setRechazo({ s: i, motivo: '' })}><X size={14} /> Rechazar</button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="muted" style={{ fontSize: 12 }}>Las incapacidades las genera el servicio médico en la consulta. Aquí no se muestra información clínica. Al validarlas o rechazarlas se notifica por correo a GH.</p>
-        </div>
-      ) : (
-      <div className="tabla-wrap">
-        <table className="tabla">
-          <thead>
-            {tab === 'vacaciones' ? (
-              <tr><th>Empleado</th><th>Periodo</th><th>Fechas</th><th>Días</th><th>Comentario</th><th>Estado</th><th /></tr>
-            ) : (
-              <tr><th>Empleado</th><th>Tipo</th><th>Fecha</th><th>Horario</th><th>Motivo</th><th>Estado</th><th /></tr>
-            )}
-          </thead>
-          <tbody>
-            {filtrada.length === 0 && <tr><td colSpan={7} className="muted" style={{ textAlign: 'center' }}>{vacio}</td></tr>}
-            {filtrada.map((s) => (
-              <tr key={s.id}>
-                <td>
-                  <div className="fila" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                    <button className="icon-btn plain" title="Ver vacaciones tomadas y saldo"
-                      onClick={() => navigate(`${admin ? '/empleados' : '/mi-equipo'}/${s.usuario_id}/vacaciones`)}>
-                      <Eye size={16} />
-                    </button>
-                    <div>
-                      {s.usuario_nombre}
-                      {admin && <div className="muted" style={{ fontSize: 12 }}>Jefe: {s.aprobador_nombre || 'Administración'}</div>}
+          )}
+          {pestana === 'pendientes' && cancelaciones.length > 0 && (
+            <div className="cancel-bandeja">
+              <div className="cancel-bandeja-tit">
+                <Ban size={16} /> <b>{cancelaciones.length === 1 ? 'Una cancelación por autorizar' : `${cancelaciones.length} cancelaciones por autorizar`}</b>
+                <span className="muted">Ya estaban aprobadas; se cancelan hasta que las autorices.</span>
+              </div>
+              {cancelaciones.map((c) => (
+                <div key={`${c.tipo}-${c.id}`} className="cancel-item">
+                  <div>
+                    <b>{c.usuario_nombre}</b> · {c.evento} · {c.fecha_inicio === c.fecha_fin ? fmtFecha(c.fecha_inicio) : `${fmtFecha(c.fecha_inicio)} al ${fmtFecha(c.fecha_fin)}`}
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {c.motivo ? `Motivo: ${c.motivo}` : 'Sin motivo'}{c.aprobador_nombre ? ` · La autoriza ${c.aprobador_nombre}` : ''}
                     </div>
                   </div>
-                </td>
-                {tab === 'vacaciones' ? (
-                  <>
-                    <td>{s.periodo_nombre}</td>
-                    <td>{fmtFecha(s.fecha_inicio)} - {fmtFecha(s.fecha_fin)}</td>
-                    <td>{s.por_horas ? <><b>{num(s.horas)} h</b> <span className="muted">(por horas)</span></> : <>{s.dias_habiles} d <span className="muted">({num(s.horas)} h)</span></>}</td>
-                    <td className="muted">{s.planeada && <span className="chip" style={{ marginRight: 4 }}>Planeada por GH</span>}{s.comentario}</td>
-                  </>
-                ) : (
-                  <>
-                    <td>{nombreTipo(s)}</td>
-                    <td>
-                      {s.dias_lote ? (
-                        <>
-                          <b>{s.dias_lote.length} días</b> <span className="chip" title="Se aprueban o rechazan todos juntos">una sola aprobación</span>
-                          <div className="muted" style={{ fontSize: 12 }}>{s.dias_lote.map((f) => fmtFecha(f)).join(', ')}</div>
-                        </>
-                      ) : <>{fmtFecha(s.fecha)}{s.por_dias && s.fecha_fin && s.fecha_fin !== s.fecha ? ` → ${fmtFecha(s.fecha_fin)}` : ''}</>}
-                    </td>
-                    <td>{s.por_dias
-                      ? <span className="muted">{s.dias ?? '—'} día(s) laborales</span>
-                      : <>{hhmm(s.hora_inicio)} - {hhmm(s.hora_fin)} <span className="muted">({num(s.horas)} h)</span></>}</td>
-                    <td className="muted">
-                      {s.registrado_por_nombre && <span className="chip" style={{ marginRight: 4 }}>Caseta: {s.registrado_por_nombre}</span>}
-                      {s.motivo}
-                      {s.tipo_nomina && <div style={{ fontSize: 11 }}>{TIPOS_NOMINA[s.tipo_nomina]}{s.departamento && ` · ${s.departamento}`}</div>}
-                    </td>
-                  </>
-                )}
-                <td>
-                  <span className={`pill ${s.estado}`}>{s.falta_gh ? 'Aprobada por el jefe' : ESTADOS[s.estado]}</span>
-                  {s.estado === 'rechazado' && (s.motivo_rechazo_pendiente
-                    ? <div style={{ fontSize: 11, color: 'var(--danger)' }}>Falta el motivo</div>
-                    : s.motivo_rechazo && <div className="muted" style={{ fontSize: 11 }}>{s.motivo_rechazo}</div>)}
-                  {s.falta_gh && <div className="muted" style={{ fontSize: 11 }}>{s.aprobado_jefe_nombre} · falta GH</div>}
-                  {s.paso_actual && <div className="muted" style={{ fontSize: 11 }}>Paso actual: {s.paso_actual}</div>}
-                </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  {s.tiene_firma && (
-                    <button className="btn btn-sm" style={{ marginBottom: 4 }} onClick={() => verFirma(s)}><PenLine size={14} /> Firma</button>
-                  )}
-                  {s.estado === 'solicitado' && (admin || !s.falta_gh) && (
-                    <div className="fila" style={{ flexWrap: 'nowrap' }}>
-                      <button className="btn btn-sm btn-success"
-                        onClick={() => (tab === 'permisos' ? setValidarPermiso(s) : ejecutar(`/vacaciones/${s.id}/validar`))}>
-                        <Check size={14} /> {admin || !s.requiere_gh ? 'Validar' : 'Aprobar'}
-                      </button>
-                      <button className="btn btn-sm btn-danger" onClick={() => setRechazo({ s, motivo: '' })}>
-                        <X size={14} /> Rechazar
-                      </button>
-                    </div>
-                  )}
-                  {s.estado === 'validado' && (
-                    <button className="btn btn-sm" onClick={() => window.confirm('¿Cancelar la solicitud validada? Se devolverá el saldo.') && ejecutar(`/${tab}/${s.id}/cancelar`)}>
-                      Cancelar
+                  <span className="fila" style={{ display: 'inline-flex', gap: 6, flexWrap: 'nowrap' }}>
+                    <button className="btn btn-sm btn-success" onClick={() => ejecutar(`/cancelaciones/${c.tipo}/${c.id}/autorizar`)}>
+                      <Check size={14} /> Autorizar cancelación
                     </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                    <button className="btn btn-sm btn-danger" onClick={() => ejecutar(`/cancelaciones/${c.tipo}/${c.id}/rechazar`)}>
+                      <X size={14} /> Rechazar
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
+          <div className="apr-barra">
+            <div className="apr-tipos" role="group" aria-label="Tipo de solicitud">
+              <button className={!tipo ? 'activo' : ''} style={{ '--c': '#1e3a5f' }} onClick={() => setTipo('')}>
+                Todo <span className="apr-n">{base.length}</span>
+              </button>
+              {tiposVisibles.map((t) => (
+                <button key={t.k} className={tipo === t.k ? 'activo' : ''} style={{ '--c': t.color }} onClick={() => setTipo(tipo === t.k ? '' : t.k)}>
+                  <IconoCategoria cat={t.cat} size={14} /> {t.label} <span className="apr-n">{cuentaTipo(t.k)}</span>
+                </button>
+              ))}
+            </div>
+            <span className="espacio" />
+            {historial && (
+              <>
+                <select value={estadoHist} onChange={(e) => setEstadoHist(e.target.value)} aria-label="Estado">
+                  <option value="">Todos los estados</option>
+                  <option value="validado">Aprobadas</option>
+                  <option value="rechazado">Rechazadas</option>
+                  <option value="cancelado">Canceladas</option>
+                  {!admin && !propio && <option value="falta_gh">Falta GH</option>}
+                </select>
+                <select value={anioHist} onChange={(e) => setAnioHist(Number(e.target.value))} aria-label="Año">
+                  {anios.map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </>
+            )}
+            {!propio && <label className="eq-buscar"><Search size={15} /><input placeholder="Buscar empleado…" value={buscar} onChange={(e) => setBuscar(e.target.value)} /></label>}
+          </div>
+
+          {error && <div className="alerta error">{error}</div>}
+
+          <div className="apr-lista" role="table">
+            <div className="apr-fila apr-cabeza" role="row">
+              <span>{propio ? 'Quién lo aprueba' : 'Quién lo pidió'}</span><span>{propio ? 'Qué pediste' : 'Qué pidió'}</span><span>Fechas</span><span>Duración</span><span>Comentario</span>
+              <span>{historial || propio ? 'Estado' : ''}</span>
+            </div>
+            {items === null && <div className="apr-vacio muted">Cargando…</div>}
+            {items !== null && lista.length === 0 && (
+              <div className="apr-vacio">
+                {pestana === 'pendientes' && !buscar && !tipo
+                  ? <div className="vacio-ok"><b>No hay nada pendiente</b>{propio ? 'Cuando pidas vacaciones, home office o un permiso aparecerá aquí hasta que te respondan.' : 'Cuando alguien envíe una solicitud aparecerá aquí.'}</div>
+                  : <span className="muted">No hay solicitudes con estos filtros.</span>}
+              </div>
+            )}
+            {lista.map((it) => {
+              const est = estadoDe(it)
+              return (
+                <div key={it.key} className={`apr-fila ${esNuevo(it) ? 'nuevo' : ''}`} role="row" tabIndex={0} style={{ '--c': it.color }}
+                  onClick={() => setDetalle(it)} onKeyDown={(e) => e.key === 'Enter' && setDetalle(it)}>
+                  {propio ? (() => {
+                    // Ya resuelta: quién la resolvió; si no, a quién le toca responder
+                    const resuelta = ['validado', 'rechazado'].includes(it.s.estado) && it.s.revisado_por_nombre
+                    const quien = resuelta ? it.s.revisado_por_nombre
+                      : it.s.aprobador_nombre || (it.clase === 'incapacidades' ? 'GH' : 'Administración')
+                    const que = it.s.falta_gh ? 'Ya aprobó · falta GH' : it.s.estado === 'borrador' ? 'Sin enviar'
+                      : it.s.estado === 'solicitado' ? (it.s.paso_actual || 'Por responder')
+                        : { validado: 'Aprobó', rechazado: 'Rechazó', cancelado: 'Cancelada' }[it.s.estado] || ''
+                    return (
+                      <span className="apr-quien">
+                        <Avatar usuario={{ id: resuelta ? null : it.s.aprobador_id, nombre: quien }} tam={34} />
+                        <span><b>{quien}</b><small>{que}</small></span>
+                      </span>
+                    )
+                  })() : (
+                  <span className="apr-quien">
+                    <Avatar usuario={{ id: it.s.usuario_id, nombre: it.nombre }} tam={34} />
+                    <span>
+                      <b>{it.nombre}</b>
+                      {admin && it.s.aprobador_nombre !== undefined && <small>Jefe: {it.s.aprobador_nombre || 'Administración'}</small>}
+                    </span>
+                  </span>
+                  )}
+                  <span className="apr-que">
+                    <i className="apr-icono"><IconoCategoria cat={it.cat} size={15} /></i>
+                    <span><b>{it.etiqueta}</b>{it.sub && <small>{it.sub}</small>}</span>
+                  </span>
+                  <span className="apr-fechas">{rango(it.desde, it.hasta)}</span>
+                  <span className="apr-dur">{it.duracion && <b>{it.duracion}</b>}{it.duracionSub && <small>{it.duracionSub}</small>}</span>
+                  <span className="apr-com" title={it.comentario || ''}>
+                    {it.s.planeada && <span className="chip">Planeada por GH</span>}
+                    {it.s.desviacion && <span className="chip chip-excepcion" title={`Excepción: la autorizan su jefe y ${it.s.aprobador_gh_nombre || 'GH'}`}>{DESVIACIONES[it.s.desviacion]?.nombre || 'Excepción'}</span>}
+                    {it.s.registrado_por_nombre && <span className="chip">Caseta</span>}
+                    {it.comentario || <span className="apr-sin">—</span>}
+                  </span>
+                  <span className="apr-acc" onClick={(e) => e.stopPropagation()}>
+                    {historial || !puedeActuar(it) ? (
+                      <span className={`pill ${est.clase}`}>{est.txt}</span>
+                    ) : (
+                      <>
+                        <button className="btn btn-sm btn-success" onClick={() => aprobar(it)}><Check size={14} /> Aprobar</button>
+                        <button className="btn btn-sm btn-danger" onClick={() => rechazar(it)}><X size={14} /> Rechazar</button>
+                      </>
+                    )}
+                    <ChevronRight size={16} className="apr-ir" aria-hidden="true" />
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+      </>
+
+      {detalle && (
+        <DetalleSolicitud it={detalle} admin={admin} onClose={() => setDetalle(null)} rutaCalendario={propio ? '/' : null}
+          pie={<>
+            {detalle.clase === 'equipos' && <button className="btn" onClick={() => setFormatoEq(detalle.s)}>Ver formato</button>}
+            {!propio && detalle.s.estado === 'validado' && ['vacaciones', 'permisos'].includes(detalle.clase) && (
+              <button className="btn" onClick={async () => await confirmar('¿Cancelar la solicitud aprobada? Se devolverá el saldo.', { peligro: true }) && ejecutar(`/${detalle.clase}/${detalle.s.id}/cancelar`)}>
+                Cancelar solicitud
+              </button>
+            )}
+            <span className="espacio" />
+            {puedeActuar(detalle) ? (
+              <>
+                <button className="btn btn-danger" onClick={() => rechazar(detalle)}><X size={14} /> Rechazar</button>
+                <button className="btn btn-success" onClick={() => aprobar(detalle)}><Check size={14} /> Aprobar</button>
+              </>
+            ) : <button className="btn" onClick={() => setDetalle(null)}>Cerrar</button>}
+          </>} />
       )}
+
       {formatoEq && <FormatoEquipo salida={formatoEq} onClose={() => setFormatoEq(null)} />}
-      {verConsulta && <DetalleConsulta consultaId={verConsulta} onClose={() => setVerConsulta(null)} />}
-      {firma && (
-        <Modal titulo={`Firma de ${firma.nombre}`} onClose={() => setFirma(null)}
-          pie={<button className="btn" onClick={() => setFirma(null)}>Cerrar</button>}>
-          {firma.img ? <img className="firma-img" style={{ height: 140 }} src={firma.img} alt="Firma" /> : 'Sin firma'}
-        </Modal>
-      )}
       {rechazo && (() => {
+        const { it } = rechazo
+        const clase = it.clase
         // Negar el acceso a planta por retardo (caseta) exige el motivo
-        const acceso = rechazo.capturar || (tab === 'permisos' && rechazo.s.tipo === 'llegada_tarde')
-        const minimo = acceso ? 5 : tab === 'equipos' ? 3 : tab === 'incapacidades' ? 1 : 0
+        const acceso = rechazo.capturar || (clase === 'permisos' && it.s.tipo === 'llegada_tarde')
+        const minimo = acceso ? 5 : clase === 'equipos' ? 3 : clase === 'incapacidades' ? 1 : 0
         const falta = rechazo.motivo.trim().length < minimo
-        const ruta = rechazo.capturar ? `/permisos/${rechazo.s.id}/motivo-rechazo` : `/${tab}/${rechazo.s.id}/rechazar`
+        const ruta = rechazo.capturar ? `/permisos/${it.s.id}/motivo-rechazo` : `/${clase}/${it.s.id}/rechazar`
         return (
           <Modal titulo={rechazo.capturar ? 'Motivo del acceso negado' : acceso ? 'Negar acceso a planta'
-            : tab === 'incapacidades' ? 'Rechazar incapacidad' : tab === 'equipos' ? 'Rechazar salida de equipo' : 'Rechazar solicitud'} onClose={() => setRechazo(null)}
+            : clase === 'incapacidades' ? 'Rechazar incapacidad' : clase === 'equipos' ? 'Rechazar salida de equipo' : 'Rechazar solicitud'} onClose={() => setRechazo(null)}
             pie={<>
               <button className="btn" onClick={() => setRechazo(null)}>Cancelar</button>
               <button className="btn btn-danger" disabled={falta}
                 onClick={() => ejecutar(ruta, { motivo: rechazo.motivo })}>{rechazo.capturar ? 'Guardar motivo' : acceso ? 'Negar acceso' : 'Rechazar'}</button>
             </>}>
-            <p>{acceso ? 'Acceso a planta por retardo' : tab === 'incapacidades' ? 'Incapacidad' : 'Solicitud'} de <b>{rechazo.s.usuario_nombre}</b>
-              {acceso && <span className="muted"> · {fmtFecha(rechazo.s.fecha)}, llegó {hhmm(rechazo.s.hora_fin)}. Caseta verá el motivo.</span>}
-              {tab === 'incapacidades' && !acceso && <span className="muted"> · {fmtFecha(rechazo.s.fecha_inicio)} → {fmtFecha(rechazo.s.fecha_fin)} ({rechazo.s.dias} día(s)). Se notificará a GH y quedará en la bitácora del servicio médico.</span>}
+            <p>{acceso ? 'Acceso a planta por retardo' : clase === 'incapacidades' ? 'Incapacidad' : 'Solicitud'} de <b>{it.s.usuario_nombre}</b>
+              {acceso && <span className="muted"> · {fmtFecha(it.s.fecha)}, llegó {hhmm(it.s.hora_fin)}. Caseta verá el motivo.</span>}
+              {clase === 'incapacidades' && !acceso && <span className="muted"> · {fmtFecha(it.s.fecha_inicio)} → {fmtFecha(it.s.fecha_fin)} ({it.s.dias} día(s)). Se notificará a GH y quedará en la bitácora del servicio médico.</span>}
             </p>
             <label className="campo">{acceso ? 'Motivo por el que no se da el acceso (obligatorio)' : 'Motivo del rechazo'}
-              <textarea rows={3} maxLength={500} autoFocus={acceso} value={rechazo.motivo}
+              <textarea rows={3} maxLength={500} autoFocus value={rechazo.motivo}
                 onChange={(e) => setRechazo({ ...rechazo, motivo: e.target.value })} />
             </label>
             {acceso && falta && <p className="muted" style={{ fontSize: 12 }}>Escribe al menos 5 caracteres.</p>}
@@ -351,7 +383,7 @@ export default function Solicitudes({ modo = 'jefe' }) {
           <Modal titulo="Validar incapacidad" onClose={() => setValidarInc(null)}
             pie={<>
               <button className="btn" onClick={() => setValidarInc(null)}>Cancelar</button>
-              <button className="btn btn-danger" onClick={() => { setValidarInc(null); setRechazo({ s: v.i, motivo: '' }) }}>
+              <button className="btn btn-danger" onClick={() => { setValidarInc(null); setRechazo({ it: { clase: 'incapacidades', s: v.i }, motivo: '' }) }}>
                 <X size={14} /> Rechazar
               </button>
               <button className="btn btn-success" disabled={!dias}
@@ -429,8 +461,8 @@ export default function Solicitudes({ modo = 'jefe' }) {
 }
 
 /** Junta en una fila los días de un permiso pedido para varios días (mismo lote y mismo punto de aprobación). */
-function agruparLotes(tab, lista) {
-  if (tab !== 'permisos') return lista
+function agruparLotes(clase, lista) {
+  if (clase !== 'permisos') return lista
   const grupos = new Map()
   const res = []
   for (const s of lista) {

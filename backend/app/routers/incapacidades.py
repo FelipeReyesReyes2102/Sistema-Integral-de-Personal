@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from .. import incapacidades as inc
 from ..database import get_db
-from ..models import SOLICITADO, Incapacidad, Usuario, es_admin
+from ..accesos import puede
+from ..models import SOLICITADO, Incapacidad, Usuario
 from ..schemas import IncapacidadOut, RechazoIn, ValidarIncapacidadIn
 from ..security import auditar, get_current_user
 from ..sedes import Alcance, alcance
@@ -19,7 +20,7 @@ def listar(estado: str | None = None, por_aprobar: bool = False, todos: bool = F
            db: Session = Depends(get_db), user: Usuario = Depends(get_current_user), alc: Alcance = Depends(alcance)):
     """- `todos` (GH): las de sus sedes. - `por_aprobar`: las que me toca validar. - Sin parámetros: las mías."""
     q = select(Incapacidad).order_by(Incapacidad.fecha_inicio.desc(), Incapacidad.id.desc())
-    if todos and es_admin(user):
+    if todos and puede(user, "aprobaciones.sede"):
         q = q.where(Incapacidad.usuario_id.in_(select(Usuario.id).where(alc.filtro(Usuario.sede_id))))
     elif por_aprobar:
         q = q.where(or_(Incapacidad.aprobador_id == user.id, Incapacidad.usuario_id.in_(del_grupo(user.id))),
@@ -79,7 +80,7 @@ def rechazar(iid: int, data: RechazoIn, request: Request, tareas: BackgroundTask
 def reenviar(iid: int, tareas: BackgroundTasks, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     """Vuelve a avisar al jefe de una incapacidad pendiente (médico o GH)."""
     i = _obtener(db, iid, user)
-    if i.estado != SOLICITADO or not (es_admin(user) or i.medico_id == user.id):
+    if i.estado != SOLICITADO or not (puede(user, "aprobaciones.sede") or i.medico_id == user.id):
         raise HTTPException(400, "Solo se reenvían incapacidades pendientes.")
     tareas.add_task(inc.notificar, i.id, "incapacidad_solicitada")
     return inc.out(i)
