@@ -3841,3 +3841,20 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", 
 .ingreso-fila.general > svg { color: #1565c0; }
 .motivo-general .mg-casilla { display: flex; align-items: center; gap: 8px; cursor: pointer; margin: 0; font-weight: 400; }
 .motivo-general .mg-casilla input[type=checkbox] { width: 18px; height: 18px; min-width: 18px; margin: 0; flex: none; }
+/* App de caseta con el escáner fijo: la pantalla no se desplaza; solo la lista de ingresos, dentro de su recuadro */
+html.pantalla-fija, html.pantalla-fija body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.pantalla-fija .app-caseta { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+html.pantalla-fija .app-caseta-contenido { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding-top: 8px; padding-bottom: 8px; }
+html.pantalla-fija .app-caseta-contenido > * { flex: none; }
+html.pantalla-fija .app-caseta-contenido > .accesos-desplazable { flex: 1 1 auto; min-height: 90px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+html.pantalla-fija .accesos-desplazable > .card:first-child { margin-top: 8px !important; }
+html.pantalla-fija .app-caseta-pie, html.pantalla-fija .pendientes-ingreso, html.pantalla-fija .escaner-ayuda { display: none; }
+html.pantalla-fija .pestanas { margin-bottom: 8px; }
+html.pantalla-fija .accesos-modo { margin-bottom: 8px; }
+html.pantalla-fija .accesos-empleados { padding: 10px 12px; max-height: 66dvh; overflow-y: auto; overscroll-behavior: contain; }
+html.pantalla-fija .accesos-empleados .escaner-cab { margin-bottom: 6px; }
+html.pantalla-fija .escaner-fijo { width: min(100%, 30dvh); margin-bottom: 6px; }
+html.pantalla-fija .motivo-general { margin-bottom: 6px; padding: 6px 10px; }
+html.pantalla-fija .accesos-titulo, html.pantalla-fija .mg-ayuda { display: none; }
+html.pantalla-fija .motivo-general > div { margin-top: 6px !important; }
+html.pantalla-fija .motivo-general select, html.pantalla-fija .motivo-general input:not([type=checkbox]) { padding-top: 6px; padding-bottom: 6px; }

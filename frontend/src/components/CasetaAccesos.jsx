@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Building2, CheckCircle2, Clock, CloudRain, Eye, EyeOff, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
+import { MODO_CASETA } from '../appCaseta'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
 import Modal from './Modal'
@@ -52,7 +53,7 @@ function MotivoGeneral({ valor, onCambio }) {
                 onBlur={() => aplicar(true)} onKeyDown={(e) => { if (e.key === 'Enter') aplicar(true) }} />
             )}
           </div>
-          <div style={{ fontSize: 12, marginTop: 6 }}>
+          <div className="mg-ayuda" style={{ fontSize: 12, marginTop: 6 }}>
             {valor ? <>Activo hoy: <b>{valor}</b>. Quien llegue tarde entra <b>sin retardo y sin solicitud</b> al jefe. Desmárcalo cuando se normalice.</>
               : 'Escribe el motivo para activarlo.'}
           </div>
@@ -169,6 +170,21 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
   const enCurso = useRef(false)
   useEffect(() => { setPersona(null); setError(''); setUltimo(null) }, [tipo])
   const alternarFijo = () => setFijo((v) => { guardarFijo(!v); return !v })
+  // App de caseta con el escáner fijo: la pantalla no se desplaza; solo las listas, dentro de su recuadro
+  const pantallaFija = MODO_CASETA && qr && fijo
+  useEffect(() => {
+    if (!pantallaFija) return undefined
+    const h = document.documentElement
+    h.classList.add('pantalla-fija')
+    window.scrollTo(0, 0)
+    return () => h.classList.remove('pantalla-fija')
+  }, [pantallaFija])
+  // Con la pantalla fija, el resultado del último QR se quita solo para dejar lugar a la lista
+  useEffect(() => {
+    if (!pantallaFija || !ultimo || ultimo.estado === 'no') return undefined
+    const t = setTimeout(() => setUltimo(null), 8000)
+    return () => clearTimeout(t)
+  }, [pantallaFija, ultimo])
   useEffect(() => {
     if (!q.trim()) { setLista([]); return undefined }
     const t = setTimeout(() => api('/caseta/empleados', { query: { q, limite: 8 } }).then(setLista).catch(() => setLista([])), 250)
@@ -231,8 +247,8 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
   const leido = tipo === 'entrada' ? ingresoAutomatico : porQr
   const elegir = (e) => { setPersona(e); setQ(''); setLista([]); setError('') }
   return (
-    <div className="card">
-      <h3 className="fila" style={{ gap: 8, margin: '0 0 6px' }}>{tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />} Empleados</h3>
+    <div className="card accesos-empleados">
+      <h3 className="fila accesos-titulo" style={{ gap: 8, margin: '0 0 6px' }}>{tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />} Empleados</h3>
       {tipo === 'entrada' && <MotivoGeneral valor={general} onCambio={setGeneral} />}
       {qr && (
         <div className="escaner-cab">
@@ -240,7 +256,7 @@ function Empleados({ tipo, qr, onCambio, onSolicitar, onSalidaTarde, onRetardo }
             title={fijo ? 'Ocultar el cuadro del escáner' : 'Dejar el escáner fijo en pantalla'}>
             {fijo ? <EyeOff size={16} /> : <Eye size={16} />} {fijo ? 'Ocultar escáner' : 'Escáner fijo'}
           </button>
-          {tipo === 'entrada' && <span className="muted" style={{ fontSize: 12 }}>El ingreso se registra al leer el QR; si llegó tarde, se pide solo a su jefe.</span>}
+          {tipo === 'entrada' && <span className="muted escaner-ayuda" style={{ fontSize: 12 }}>El ingreso se registra al leer el QR; si llegó tarde, se pide solo a su jefe.</span>}
         </div>
       )}
       {qr && fijo && <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} />}
@@ -560,9 +576,11 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
         <button role="tab" className={modo === 'salida' ? 'activo' : ''} onClick={() => setModo('salida')}><ArrowUpRight size={16} /> Salida</button>
       </div>
       <Empleados tipo={modo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
-      {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} />}
-      <Visitas modo={modo} lista={visitas} onCambio={cambio} />
-      <MovimientosHoy version={version} clase="persona" />
+      <div className="accesos-desplazable">
+        {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} />}
+        <Visitas modo={modo} lista={visitas} onCambio={cambio} />
+        <MovimientosHoy version={version} clase="persona" />
+      </div>
     </>
   )
 }
