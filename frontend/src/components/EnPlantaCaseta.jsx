@@ -31,7 +31,7 @@ export default function EnPlantaCaseta({ className = '' }) {
         <Users size={18} /> <b>{res ? total : '…'}</b> <span>en planta</span>
       </button>
       {abierto && (
-        <Modal titulo="Personas en planta" onClose={() => setAbierto(false)} clase="modal-en-planta"
+        <Modal titulo={`Personas en planta: ${total ?? '…'}`} onClose={() => setAbierto(false)} clase="modal-en-planta"
           pie={<><button className="btn" onClick={cargar}><RefreshCw size={14} /> Actualizar</button><button className="btn btn-primary" onClick={() => setAbierto(false)}>Cerrar</button></>}>
           <ListaEnPlanta res={res} />
           {CASETA_VISITAS && <h4 className="fila" style={{ gap: 6, margin: '14px 0 6px' }}><Building2 size={16} /> Proveedores y visitas ({res?.visitantes ?? 0})</h4>}
@@ -52,47 +52,42 @@ const SIN_GRUPO = { adm: 'Sin departamento', ope: 'Sin área' }
 const grupoDe = (e) => e.grupo || (e.operaciones ? SIN_GRUPO.ope : SIN_GRUPO.adm)
 const sinAcentos = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
-/** Empleados dentro: administrativos por departamento y operaciones por área, con buscador y filtro. */
+/** Empleados dentro, agrupados por departamento (administrativos) o área (operaciones), con buscador y un solo
+ *  filtro que ofrece ambos. */
 function ListaEnPlanta({ res }) {
-  const [tipo, setTipo] = useState('todos')    // todos | adm | ope
-  const [grupo, setGrupo] = useState('')       // departamento o área elegida
+  const [grupo, setGrupo] = useState('')       // "adm|Finanzas" u "ope|Tuberías"
   const [q, setQ] = useState('')
   const todos = res?.empleados_dentro || []
-  const adm = todos.filter((e) => !e.operaciones)
-  const ope = todos.filter((e) => e.operaciones)
-  const base = tipo === 'adm' ? adm : tipo === 'ope' ? ope : todos
-  const opciones = [...new Set(base.map(grupoDe))].sort((a, b) => a.localeCompare(b, 'es'))
+  const claveDe = (e) => `${e.operaciones ? 'ope' : 'adm'}|${grupoDe(e)}`
+  const unicos = (t) => [...new Set(todos.filter((e) => (t === 'ope') === !!e.operaciones).map(grupoDe))].sort((a, b) => a.localeCompare(b, 'es'))
+  const deptos = unicos('adm')
+  const areas = unicos('ope')
   const texto = sinAcentos(q.trim())
-  const lista = base.filter((e) => (!grupo || grupoDe(e) === grupo)
+  const lista = todos.filter((e) => (!grupo || claveDe(e) === grupo)
     && (!texto || sinAcentos(`${e.nombre} ${grupoDe(e)}`).includes(texto)))
   const grupos = {}
-  lista.forEach((e) => { const g = `${e.operaciones ? 'ope' : 'adm'}|${grupoDe(e)}`; (grupos[g] ||= []).push(e) })
+  lista.forEach((e) => { (grupos[claveDe(e)] ||= []).push(e) })
   const claves = Object.keys(grupos).sort((a, b) => a.localeCompare(b, 'es'))
-  const elegirTipo = (t) => { setTipo(t); setGrupo('') }
   return (
     <div className="en-planta">
-      <div className="ep-resumen">
-        <button type="button" className={tipo === 'todos' ? 'activo' : ''} onClick={() => elegirTipo('todos')}>
-          <b>{res ? todos.length : '…'}</b><span>Todos</span>
-        </button>
-        <button type="button" className={tipo === 'adm' ? 'activo' : ''} onClick={() => elegirTipo('adm')}>
-          <b>{res ? adm.length : '…'}</b><span>Administrativos</span>
-        </button>
-        <button type="button" className={tipo === 'ope' ? 'activo' : ''} onClick={() => elegirTipo('ope')}>
-          <b>{res ? ope.length : '…'}</b><span>Operaciones</span>
-        </button>
-      </div>
       <div className="ep-filtros">
         <label className="ep-buscar"><Search size={16} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar nombre, departamento o área" aria-label="Buscar" />
           {q && <button type="button" onClick={() => setQ('')} aria-label="Borrar búsqueda"><X size={15} /></button>}
         </label>
-        {tipo !== 'todos' && (
-          <select value={grupo} onChange={(e) => setGrupo(e.target.value)} aria-label={tipo === 'adm' ? 'Departamento' : 'Área'}>
-            <option value="">{tipo === 'adm' ? 'Todos los departamentos' : 'Todas las áreas'}</option>
-            {opciones.map((o) => <option key={o} value={o}>{o}</option>)}
-          </select>
-        )}
+        <select value={grupo} onChange={(e) => setGrupo(e.target.value)} aria-label="Departamento o área">
+          <option value="">Todos ({res ? todos.length : '…'})</option>
+          {deptos.length > 0 && (
+            <optgroup label="Departamentos">
+              {deptos.map((o) => <option key={o} value={`adm|${o}`}>{o} ({todos.filter((e) => claveDe(e) === `adm|${o}`).length})</option>)}
+            </optgroup>
+          )}
+          {areas.length > 0 && (
+            <optgroup label="Áreas">
+              {areas.map((o) => <option key={o} value={`ope|${o}`}>{o} ({todos.filter((e) => claveDe(e) === `ope|${o}`).length})</option>)}
+            </optgroup>
+          )}
+        </select>
       </div>
       <p className="ep-nota muted">Con ingreso registrado en caseta y sin salida (últimas 24 h).</p>
       <div className="ep-lista">

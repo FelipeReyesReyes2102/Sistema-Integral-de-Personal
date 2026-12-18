@@ -4092,3 +4092,6 @@ html.pantalla-fija .app-caseta-contenido > .pendientes-ingreso { display: none; 
 .ns-permisos:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ns-horas-par { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ns-horas-par > .ns-campo { min-width: 0; }
+/* Personas en planta (app de caseta): sin el resumen por tipo, la lista aprovecha ese espacio */
+.ep-lista { max-height: min(62vh, 560px); }
+.ep-filtros select { font-weight: 500; }
