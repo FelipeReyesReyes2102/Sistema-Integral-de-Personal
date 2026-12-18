@@ -51,6 +51,10 @@ export const esCaseta = (u) => u?.rol === 'caseta' || esAdmin(u)
 /** Salida de equipo de cómputo (F-630-03, revisión de TI y caseta): apagada; ahora es el permiso «Salida de equipo».
  *  Para reactivarla, poner true (y HABILITADO en backend/app/equipos.py). */
 export const SALIDAS_EQUIPO = false
+/** Caseta: pestaña «Equipos» (códigos de barras de equipos) y apartado «Proveedores y visitas», ocultos por ahora.
+ *  Para mostrarlos otra vez, poner true. Los datos y el backend no cambian. */
+export const CASETA_EQUIPOS = false
+export const CASETA_VISITAS = false
 
 /** TI (y GH / super administrador): revisión de las salidas de equipo de cómputo. */
 export const esTI = (u) => SALIDAS_EQUIPO && (!!u?.puede_ti || u?.rol === 'superadmin')  // GH sin la casilla de TI no ve todas las salidas

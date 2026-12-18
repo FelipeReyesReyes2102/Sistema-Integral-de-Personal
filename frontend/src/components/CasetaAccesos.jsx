@@ -8,6 +8,7 @@ import Modal from './Modal'
 import { EscanerFijo } from './CasetaEscaneo'
 import { avisarCambioAccesos } from './EnPlantaCaseta'
 import { minutosDespues } from './CasetaSalidaTarde'
+import { CASETA_VISITAS } from '../utils'
 
 const vibrar = (ok) => { try { navigator.vibrate?.(ok ? 80 : [120, 80, 120]) } catch { /* sin vibración */ } }
 const vibrarTarde = () => { try { navigator.vibrate?.([60, 60, 60, 60, 60]) } catch { /* sin vibración */ } }
@@ -658,6 +659,7 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
   const [visitas, setVisitas] = useState([])
   const cargar = () => api('/caseta/visitas').then(setVisitas).catch(() => {})
   useEffect(() => {
+    if (!CASETA_VISITAS) return undefined
     cargar()
     const t = setInterval(cargar, 30000)
     return () => clearInterval(t)
@@ -669,7 +671,7 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
       <Empleados tipo={modo} onTipo={setModo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
       <div className="accesos-desplazable">
         <RegistrosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />
-        <Visitas modo={modo} lista={visitas} onCambio={cambio} />
+        {CASETA_VISITAS && <Visitas modo={modo} lista={visitas} onCambio={cambio} />}
       </div>
     </>
   )

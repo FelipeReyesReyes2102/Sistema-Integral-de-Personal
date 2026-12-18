@@ -10,7 +10,7 @@ import Avatar from '../components/Avatar'
 import BuscadorPaciente from '../components/BuscadorPaciente'
 import EnPlantaCaseta from '../components/EnPlantaCaseta'
 import Modal from '../components/Modal'
-import { CATEGORIAS, MESES, SALIDAS_EQUIPO, datosEmp, fmtFecha, noEmp } from '../utils'
+import { CASETA_EQUIPOS, CATEGORIAS, MESES, SALIDAS_EQUIPO, datosEmp, fmtFecha, noEmp } from '../utils'
 import { confirmar, avisar } from '../components/Dialogos'
 
 const ahoraHHMM = () => new Date().toTimeString().slice(0, 5)
@@ -635,7 +635,7 @@ export default function Caseta() {
       <div className="pestanas" role="tablist">
         <button className={tab === 'hoy' ? 'activo' : ''} onClick={() => setTab('hoy')}>Permisos</button>
         <button className={tab === 'accesos' ? 'activo' : ''} onClick={() => setTab('accesos')}>Accesos</button>
-        <button className={tab === 'equipos' ? 'activo' : ''} onClick={() => setTab('equipos')}>Equipos</button>
+        {CASETA_EQUIPOS && <button className={tab === 'equipos' ? 'activo' : ''} onClick={() => setTab('equipos')}>Equipos</button>}
         {!MODO_CASETA && <><div className="espacio" /><EnPlantaCaseta /></>}
       </div>
       {aviso && (
@@ -646,7 +646,7 @@ export default function Caseta() {
       <Pendientes lista={lista} onCancelar={cancelar} />
       {tab === 'accesos' ? <CasetaAccesos qr={qr} onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} retardos={lista} aprobados={aprobados}
           versionExterna={versionAccesos} onRetardo={cargar} />
-        : tab === 'equipos' ? <>{SALIDAS_EQUIPO && <EquiposHoy />}<CasetaEquipos qr={qr} /></>
+        : tab === 'equipos' && CASETA_EQUIPOS ? <>{SALIDAS_EQUIPO && <EquiposHoy />}<CasetaEquipos qr={qr} /></>
         : tab === 'hoy'
         ? <><PermisosAutorizados onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} pendientesIds={lista.filter((r) => ['solicitado', 'validado'].includes(r.estado)).map((r) => r.usuario_id)} /></>
         : null}
