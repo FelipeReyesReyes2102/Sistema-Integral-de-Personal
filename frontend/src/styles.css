@@ -4008,3 +4008,12 @@ html.pantalla-permisos .permisos-hoy .permisos-cab { flex: none; }
 html.pantalla-permisos .permisos-hoy .permisos-cuerpo { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 html.pantalla-permisos .app-caseta-pie { display: none; }
 html.pantalla-permisos .pestanas { margin-bottom: 8px; }
+/* App de caseta: una sola pantalla; el selector cambia la lista de abajo entre registros y permisos de hoy */
+.acc-vista { display: flex; width: 100%; margin: 10px 0 0; }
+.acc-vista button { flex: 1; justify-content: center; gap: 6px; padding: 8px 6px; font-size: 14px; min-width: 0; }
+html.pantalla-fija .acc-vista { margin-top: 8px; }
+html.pantalla-fija .accesos-desplazable > .permisos-hoy { flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; overflow: hidden; margin-top: 8px; }
+html.pantalla-fija .accesos-desplazable > .permisos-hoy .permisos-cab { flex: none; }
+html.pantalla-fija .accesos-desplazable > .permisos-hoy .permisos-cuerpo { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+html.pantalla-fija .app-caseta-contenido > .pendientes-ingreso { display: none; }
+@media (max-width: 379px) { .acc-vista button svg { display: none; } .acc-vista button { font-size: 13px; } }

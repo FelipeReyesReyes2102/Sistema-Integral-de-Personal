@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, CameraOff, CheckCircle2, Clock, CloudRain, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserCog, UserPlus, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CalendarCheck, CameraOff, CheckCircle2, ClipboardList, Clock, CloudRain, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserCog, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { MODO_CASETA } from '../appCaseta'
 import { useAuth } from '../auth'
@@ -653,8 +653,9 @@ function Visitas({ modo, lista, onCambio }) {
 }
 
 /** Pestaña Accesos de Caseta: ingresos y salidas de empleados, proveedores y visitas (el conteo va en la barra). */
-export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos = [], aprobados = new Set(), versionExterna = 0, onRetardo }) {
+export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos = [], aprobados = new Set(), versionExterna = 0, onRetardo, permisosHoy = null }) {
   const [modo, setModo] = useState('entrada')
+  const [lista, setLista] = useState('registros')   // con permisosHoy (app de caseta): qué se ve debajo del escáner
   const [version, setVersion] = useState(0)
   const [visitas, setVisitas] = useState([])
   const cargar = () => api('/caseta/visitas').then(setVisitas).catch(() => {})
@@ -669,8 +670,17 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
   return (
     <>
       <Empleados tipo={modo} onTipo={setModo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
+      {permisosHoy && (
+        <div className="segmentado acc-vista" role="tablist" aria-label="Qué se muestra">
+          <button type="button" role="tab" aria-selected={lista === 'registros'} className={lista === 'registros' ? 'activo' : ''}
+            onClick={() => setLista('registros')}><ClipboardList size={15} /> Registros de hoy</button>
+          <button type="button" role="tab" aria-selected={lista === 'permisos'} className={lista === 'permisos' ? 'activo' : ''}
+            onClick={() => setLista('permisos')}><CalendarCheck size={15} /> Permisos de hoy</button>
+        </div>
+      )}
       <div className="accesos-desplazable">
-        <RegistrosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />
+        {permisosHoy && lista === 'permisos' ? permisosHoy
+          : <RegistrosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />}
         {CASETA_VISITAS && <Visitas modo={modo} lista={visitas} onCambio={cambio} />}
       </div>
     </>

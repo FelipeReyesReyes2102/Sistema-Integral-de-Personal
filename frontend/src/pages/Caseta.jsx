@@ -251,11 +251,11 @@ function UsoPermiso({ p, ocupado, onUsar }) {
   )
 }
 
-function PermisosHoy({ onSolicitar, onSalidaTarde, pendientesIds = [] }) {
+function PermisosHoy({ onSolicitar, onSalidaTarde, pendientesIds = [], incrustado = false }) {
   const [datos, setDatos] = useState(null)
   // App de caseta: el recuadro ocupa el resto de la pantalla y solo su lista se desplaza
   useEffect(() => {
-    if (!MODO_CASETA) return undefined
+    if (!MODO_CASETA || incrustado) return undefined   // dentro de Accesos, la pantalla fija ya la pone Accesos
     const h = document.documentElement
     h.classList.add('pantalla-permisos')
     window.scrollTo(0, 0)
@@ -632,20 +632,22 @@ export default function Caseta() {
 
   return (
     <>
-      <div className="pestanas" role="tablist">
+      {!MODO_CASETA && <div className="pestanas" role="tablist">
         <button className={tab === 'hoy' ? 'activo' : ''} onClick={() => setTab('hoy')}>Permisos</button>
         <button className={tab === 'accesos' ? 'activo' : ''} onClick={() => setTab('accesos')}>Accesos</button>
         {CASETA_EQUIPOS && <button className={tab === 'equipos' ? 'activo' : ''} onClick={() => setTab('equipos')}>Equipos</button>}
-        {!MODO_CASETA && <><div className="espacio" /><EnPlantaCaseta /></>}
-      </div>
+        <div className="espacio" /><EnPlantaCaseta />
+      </div>}
       {aviso && (
         <div key={aviso.t} className={`alerta ${aviso.ok ? 'ok' : 'error'} acceso-aviso${aviso.ok ? ' recien-aprobado' : ''}`} role="alert" onClick={() => setAviso(null)} style={{ marginTop: 0, marginBottom: 12 }}>
           {aviso.ok ? <CheckCircle2 size={18} /> : <XCircle size={18} />} {aviso.t} <span className="muted">(clic para cerrar)</span>
         </div>
       )}
       <Pendientes lista={lista} onCancelar={cancelar} />
-      {tab === 'accesos' ? <CasetaAccesos qr={qr} onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} retardos={lista} aprobados={aprobados}
-          versionExterna={versionAccesos} onRetardo={cargar} />
+      {tab === 'accesos' || MODO_CASETA ? <CasetaAccesos qr={qr} onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} retardos={lista} aprobados={aprobados}
+          versionExterna={versionAccesos} onRetardo={cargar}
+          permisosHoy={MODO_CASETA ? <PermisosHoy incrustado onSolicitar={solicitar} onSalidaTarde={setSalidaTarde}
+            pendientesIds={lista.filter((r) => ['solicitado', 'validado'].includes(r.estado)).map((r) => r.usuario_id)} /> : null} />
         : tab === 'equipos' && CASETA_EQUIPOS ? <>{SALIDAS_EQUIPO && <EquiposHoy />}<CasetaEquipos qr={qr} /></>
         : tab === 'hoy'
         ? <><PermisosAutorizados onSolicitar={solicitar} onSalidaTarde={setSalidaTarde} pendientesIds={lista.filter((r) => ['solicitado', 'validado'].includes(r.estado)).map((r) => r.usuario_id)} /></>
