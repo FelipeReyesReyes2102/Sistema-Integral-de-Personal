@@ -570,8 +570,8 @@ export default function MisVacaciones({ usuarioId }) {
               hayGeneral={hayGeneral} diasGeneral={diasGeneral} maxDias={maxDias} fechaMax={fechaMax}
               colorDe={colorPeriodo} periodoBloque={esGeneral ? null : periodoElegido}
               homeOffice={permisoHabilitado('home_office')}
-              permisos={tiposSede ? tiposSede.some((t) => ['llegada_tarde', 'salida_temprana', 'no_asistir_a_planta'].includes(t.clave))
-                : ['llegada_tarde', 'salida_temprana'].some(permisoHabilitado)}
+              permisos={tiposSede ? tiposSede.some((t) => ['llegada_tarde', 'salida_temprana', 'salida_intermedia', 'no_asistir_a_planta'].includes(t.clave))
+                : ['llegada_tarde', 'salida_temprana', 'salida_intermedia'].some(permisoHabilitado)}
               onVacaciones={(comentario) => setModal({ tipo: 'vac', inicial: seleccion
                 ? { fecha_inicio: seleccion.inicio, fecha_fin: seleccion.fin || seleccion.inicio, periodo_id: esGeneral ? null : periodoSolicitud, comentario }
                 : { comentario } })}

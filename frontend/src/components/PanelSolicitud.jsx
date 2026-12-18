@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlarmClock, ArrowLeftRight, ArrowRight, CalendarDays, ChevronDown, ChevronUp, CircleCheck, Clock, DoorOpen, Factory, FileText, Info, Laptop, Plus, Save, Send, TreePalm, TriangleAlert, UserCheck, X, Zap } from 'lucide-react'
+import { AlarmClock, ArrowLeftRight, ArrowRight, CalendarDays, ChevronDown, ChevronUp, CircleCheck, Clock, DoorOpen, Factory, FileText, Footprints, Info, Laptop, Plus, Save, Send, TreePalm, TriangleAlert, UserCheck, X, Zap } from 'lucide-react'
 import { api } from '../api'
 import { DESVIACIONES, TIPOS_NOMINA, cantSaldo, enHoras, esAdmin, fmtFecha, hhmm, horasEntre, hoyISO, num, parseISO } from '../utils'
 import FirmaPad from './FirmaPad'
@@ -11,12 +11,14 @@ import BuscarJefe from './BuscarJefe'
  * Ventana centrada de los días elegidos en el calendario: arriba lo que hay esos días (`info`) y abajo
  * "Crear solicitud", que despliega tipo, periodo, rango (sincronizado con el calendario) y resumen en vivo.
  * Vacaciones y home office se firman y envían aquí mismo: lo autoriza el jefe directo (se puede elegir un sustituto).
- * Los permisos (llegada tarde, salida temprana o no asistir a planta) son de un solo día: el elegido en el calendario;
+ * Los permisos (llegada tarde, salida temprana, sale y regresa o no asistir a planta) son de un solo día: el elegido en el calendario;
  * se elige el tipo aquí y se abre la ventana de siempre con el tipo y la fecha ya puestos.
  */
 const PERMISOS_PANEL = [
   { clave: 'llegada_tarde', nombre: 'Llegada tarde', Icono: AlarmClock },
   { clave: 'salida_temprana', nombre: 'Salida temprana', Icono: DoorOpen },
+  // Salida durante la jornada: sale y vuelve el mismo día (caseta registra la salida y el regreso)
+  { clave: 'salida_intermedia', nombre: 'Sale y regresa', Icono: Footprints, nombreFijo: true },
   { clave: 'no_asistir_a_planta', nombre: 'No asistir a planta', Icono: Factory },
 ]
 
@@ -37,10 +39,12 @@ export default function PanelSolicitud({
   // Tipos de permiso que se pueden pedir desde aquí (los que tenga la sede de estos tres)
   const opcionesPermiso = PERMISOS_PANEL
     .filter((o) => (tiposPermiso ? tiposPermiso.some((t) => t.clave === o.clave) : o.clave !== 'no_asistir_a_planta'))
-    .map((o) => ({ ...o, nombre: tiposPermiso?.find((t) => t.clave === o.clave)?.nombre || o.nombre }))
+    .map((o) => ({ ...o, nombre: (!o.nombreFijo && tiposPermiso?.find((t) => t.clave === o.clave)?.nombre) || o.nombre }))
   const [permisoTipo, setPermisoTipo] = useState(null)
-  const [permisoHora, setPermisoHora] = useState('') // llegada tarde: a qué hora llega; salida temprana: a qué hora sale
-  const pideHora = permisoTipo === 'llegada_tarde' || permisoTipo === 'salida_temprana'
+  const [permisoHora, setPermisoHora] = useState('') // llegada tarde: a qué hora llega; salida temprana / sale y regresa: a qué hora sale
+  const [permisoRegreso, setPermisoRegreso] = useState('') // sale y regresa: a qué hora vuelve
+  const saleRegresa = permisoTipo === 'salida_intermedia'
+  const pideHora = permisoTipo === 'llegada_tarde' || permisoTipo === 'salida_temprana' || saleRegresa
   const cfgPermiso = tiposPermiso?.find((t) => t.clave === permisoTipo)
   const pideNomina = pideHora && cfgPermiso?.pide_nomina !== false
   const [tipoNomina, setTipoNomina] = useState('')
@@ -100,7 +104,7 @@ export default function PanelSolicitud({
   }, [esPermiso, pideHora, inicio, empleado?.id])
   // Horario del permiso: llegada tarde va de la entrada del turno a la hora de llegada; salida temprana, de la hora de salida al fin del turno
   const horaIni = permisoTipo === 'llegada_tarde' ? turnoDia?.entrada : permisoHora
-  const horaFin = permisoTipo === 'llegada_tarde' ? permisoHora : turnoDia?.salida
+  const horaFin = permisoTipo === 'llegada_tarde' ? permisoHora : saleRegresa ? permisoRegreso : turnoDia?.salida
   const horasPermiso = pideHora && horaIni && horaFin ? horasEntre(horaIni, horaFin) : 0
   // Horas que se pueden elegir: cada 15 minutos dentro del turno (sin la entrada ni la salida)
   const aMin = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5))
@@ -108,8 +112,14 @@ export default function PanelSolicitud({
   const opcionesHora = turnoDia ? Array.from({ length: Math.max(0, Math.floor((aMin(turnoDia.salida) - aMin(turnoDia.entrada)) / 15) - 1) },
     (_, i) => aHora(aMin(turnoDia.entrada) + (i + 1) * 15)) : []
   const tiempoDe = (h) => num(permisoTipo === 'llegada_tarde' ? horasEntre(turnoDia.entrada, h) : horasEntre(h, turnoDia.salida)) + ' h'
-  const errorHora = pideHora && permisoHora && turnoDia && horasPermiso <= 0
-    ? (permisoTipo === 'llegada_tarde' ? `La hora de llegada debe ser después de las ${turnoDia.entrada}` : `La hora de salida debe ser antes de las ${turnoDia.salida}`)
+  // Sale y regresa: el regreso, después de la salida y a más tardar al terminar el turno
+  const opcionesRegreso = saleRegresa && permisoHora && turnoDia
+    ? [...opcionesHora.filter((h) => aMin(h) > aMin(permisoHora)), turnoDia.salida].filter((h, i, l) => l.indexOf(h) === i) : []
+  const tiempoFuera = (h) => num(horasEntre(permisoHora, h)) + ' h fuera'
+  const faltaRegreso = saleRegresa && !permisoRegreso
+  const errorHora = pideHora && permisoHora && !faltaRegreso && turnoDia && horasPermiso <= 0
+    ? (permisoTipo === 'llegada_tarde' ? `La hora de llegada debe ser después de las ${turnoDia.entrada}`
+      : saleRegresa ? `La hora de regreso debe ser después de las ${permisoHora}` : `La hora de salida debe ser antes de las ${turnoDia.salida}`)
     : null
 
   // Un permiso es de un solo día: si había varios días elegidos, se queda el primero
@@ -166,6 +176,7 @@ export default function PanelSolicitud({
   else if (!inicio) { deshabilitado = true; etiqueta = 'Elige el día en el calendario' }
   else if (!permisoTipo) { deshabilitado = true; etiqueta = 'Elige el tipo de permiso' }
   else if (pideHora && !permisoHora) { deshabilitado = true; etiqueta = permisoTipo === 'llegada_tarde' ? 'Indica a qué hora llegas' : 'Indica a qué hora sales' }
+  else if (faltaRegreso) { deshabilitado = true; etiqueta = 'Indica a qué hora regresas' }
 
   function continuar() {
     if (esVac) onVacaciones(comentario)
@@ -177,7 +188,7 @@ export default function PanelSolicitud({
   // Vacaciones y home office se firman y envían desde aquí (sin abrir otra ventana)
   const esHO = tipo === 'home_office'
   const enLinea = esVac || esHO || esPermiso
-  const permisoListo = !!permisoTipo && (!pideHora || (!!permisoHora && !!turnoDia && !errorHora)) && (!pideNomina || !!tipoNomina)
+  const permisoListo = !!permisoTipo && (!pideHora || (!!permisoHora && !faltaRegreso && !!turnoDia && !errorHora)) && (!pideNomina || !!tipoNomina)
   const datosListos = enLinea && !!inicio && !!fin && (!requiereJefe || !!aprobador) && !faltaGh
     && (esVac ? !!calc && !errorVac : !!comentario.trim()) && (!esPermiso || permisoListo)
   let etiquetaEnvio = 'Enviar solicitud'
@@ -185,6 +196,7 @@ export default function PanelSolicitud({
   else if (!fin) etiquetaEnvio = 'Elige el último día'
   else if (esPermiso && !permisoTipo) etiquetaEnvio = 'Elige el tipo de permiso'
   else if (esPermiso && pideHora && !permisoHora) etiquetaEnvio = permisoTipo === 'llegada_tarde' ? 'Indica a qué hora llegas' : 'Indica a qué hora sales'
+  else if (esPermiso && faltaRegreso && turnoDia) etiquetaEnvio = 'Indica a qué hora regresas'
   else if (esPermiso && pideHora && !turnoDia) etiquetaEnvio = 'No tienes turno ese día'
   else if (esPermiso && pideNomina && !tipoNomina) etiquetaEnvio = 'Elige el tiempo en nómina'
   else if (esPermiso && !comentario.trim()) etiquetaEnvio = 'Escribe el motivo'
@@ -229,7 +241,7 @@ export default function PanelSolicitud({
 
   // Por pasos: cada paso se habilita hasta que los anteriores están completos (no se puede escribir ni guardar antes)
   const pasos = esPermiso
-    ? [['dia', !!inicio], ['permTipo', !!permisoTipo], pideHora && ['hora', !!permisoHora && !!turnoDia && !errorHora],
+    ? [['dia', !!inicio], ['permTipo', !!permisoTipo], pideHora && ['hora', !!permisoHora && !faltaRegreso && !!turnoDia && !errorHora],
       pideNomina && ['nomina', !!tipoNomina], ['texto', !!comentario.trim()], ['autoriza', !requiereJefe || !!aprobador], ['firma', !!firma]]
     : [['fechas', !!inicio && !!fin && (!esVac || (!!calc && !errorVac))], ['texto', esVac || !!comentario.trim()],
       ['autoriza', (!requiereJefe || !!aprobador) && !faltaGh], ['firma', !!firma]]
@@ -322,7 +334,7 @@ export default function PanelSolicitud({
             <div className="ns-tipos ns-permisos" role="radiogroup" aria-label="Tipo de permiso">
               {opcionesPermiso.map(({ clave, nombre, Icono }) => (
                 <button key={clave} type="button" role="radio" aria-checked={permisoTipo === clave}
-                  className={`ns-tipo ${permisoTipo === clave ? 'activo' : ''} t-permiso`} onClick={() => { if (clave !== permisoTipo) { setPermisoTipo(clave); setPermisoHora('') } }}>
+                  className={`ns-tipo ${permisoTipo === clave ? 'activo' : ''} t-permiso`} onClick={() => { if (clave !== permisoTipo) { setPermisoTipo(clave); setPermisoHora(''); setPermisoRegreso('') } }}>
                   <Icono size={16} /> <span>{nombre}</span>
                 </button>
               ))}
@@ -333,20 +345,31 @@ export default function PanelSolicitud({
         {esPermiso && pideHora && (
           <>
             <fieldset {...paso('hora')}>
+            <div className={saleRegresa ? 'ns-horas-par' : 'ns-horas-uno'}>
             <div className="ns-campo">
-              <label>3. {permisoTipo === 'llegada_tarde' ? 'Hora de llegada' : 'Hora de salida'}</label>
-              <SelectorHora value={permisoHora} onChange={setPermisoHora} opciones={opcionesHora} detalle={tiempoDe}
-                etiqueta={permisoTipo === 'llegada_tarde' ? 'Hora de llegada' : 'Hora de salida'}
+              <label>3. {permisoTipo === 'llegada_tarde' ? 'Hora de llegada' : saleRegresa ? 'Sale a las' : 'Hora de salida'}</label>
+              <SelectorHora value={permisoHora} onChange={(h) => { setPermisoHora(h); if (permisoRegreso && aMin(permisoRegreso) <= aMin(h)) setPermisoRegreso('') }}
+                opciones={opcionesHora} detalle={saleRegresa ? undefined : tiempoDe}
+                etiqueta={permisoTipo === 'llegada_tarde' ? 'Hora de llegada' : saleRegresa ? 'Sale a las' : 'Hora de salida'}
                 placeholder={turnoDia ? 'Elegir hora' : 'Sin turno ese día'} />
+            </div>
+            {saleRegresa && (
+              <div className="ns-campo">
+                <label>y regresa a las</label>
+                <SelectorHora value={permisoRegreso} onChange={setPermisoRegreso} opciones={opcionesRegreso} detalle={tiempoFuera}
+                  etiqueta="Regresa a las" placeholder={!turnoDia ? 'Sin turno ese día' : permisoHora ? 'Elegir hora' : 'Primero la hora de salida'} />
+              </div>
+            )}
             </div>
             <div className="ns-resumen" aria-live="polite">
               <div className="ns-res-cab">
-                <span>Tiempo del permiso</span>
+                <span>{saleRegresa ? 'Tiempo fuera' : 'Tiempo del permiso'}</span>
                 <b>{horasPermiso > 0 ? `${num(horasPermiso)} h` : '—'}</b>
               </div>
               <div className="ns-res-detalle">
                 {turnoDia ? `Turno ${turnoDia.entrada} - ${turnoDia.salida}` : 'Sin turno ese día'}
-                {horasPermiso > 0 && ` · ${permisoTipo === 'llegada_tarde' ? `llegas a las ${permisoHora}` : `sales a las ${permisoHora}`}`}
+                {horasPermiso > 0 && ` · ${permisoTipo === 'llegada_tarde' ? `llegas a las ${permisoHora}`
+                  : saleRegresa ? `sales a las ${permisoHora} y regresas a las ${permisoRegreso}` : `sales a las ${permisoHora}`}`}
               </div>
               {errorHora && <div className="ns-aviso error"><TriangleAlert size={13} /> {errorHora}</div>}
             </div>
