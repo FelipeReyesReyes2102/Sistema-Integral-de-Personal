@@ -1375,3 +1375,43 @@ class HoraExtra(Base):
     solicitado_por: Mapped[Usuario | None] = relationship(foreign_keys=[solicitado_por_id])
     revisado_por: Mapped[Usuario | None] = relationship(foreign_keys=[revisado_por_id])
     confirmado_por: Mapped[Usuario | None] = relationship(foreign_keys=[confirmado_por_id])
+
+
+class Evacuacion(Base):
+    """Pase de lista de evacuación de una sede: al iniciarlo se toma la foto de quién estaba en planta (registros de
+    caseta) y cada persona se marca «a salvo» en el punto de reunión. Lo inician caseta o GH; también marcan los jefes."""
+    __tablename__ = "evacuaciones"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sede_id: Mapped[int | None] = mapped_column(ForeignKey("sedes.id", ondelete="SET NULL"), index=True)
+    motivo: Mapped[str] = mapped_column(String(20), default="simulacro")   # simulacro | emergencia
+    iniciada: Mapped[datetime] = mapped_column(DateTime)                   # hora del servidor (UTC naive, como ahora())
+    iniciada_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    cerrada: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    cerrada_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+
+    sede: Mapped[Sede | None] = relationship()
+    iniciada_por: Mapped[Usuario | None] = relationship(foreign_keys=[iniciada_por_id])
+    cerrada_por: Mapped[Usuario | None] = relationship(foreign_keys=[cerrada_por_id])
+    personas: Mapped[list["EvacuacionPersona"]] = relationship(back_populates="evacuacion", cascade="all, delete-orphan",
+                                                               order_by="EvacuacionPersona.nombre")
+
+
+class EvacuacionPersona(Base):
+    """Una persona del pase de lista: estaba dentro (o llegó tarde y esperaba autorización) o se agregó a mano."""
+    __tablename__ = "evacuacion_personas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    evacuacion_id: Mapped[int] = mapped_column(ForeignKey("evacuaciones.id", ondelete="CASCADE"), index=True)
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+    nombre: Mapped[str] = mapped_column(String(150))
+    grupo: Mapped[str | None] = mapped_column(String(120))     # departamento (administrativos) o área (operaciones)
+    operaciones: Mapped[bool] = mapped_column(Boolean, default=False)
+    origen: Mapped[str] = mapped_column(String(10), default="dentro")   # dentro | retardo | manual
+    desde: Mapped[str | None] = mapped_column(String(5))       # hora de su ingreso
+    a_salvo: Mapped[datetime | None] = mapped_column(DateTime)
+    marcado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"))
+
+    evacuacion: Mapped[Evacuacion] = relationship(back_populates="personas")
+    usuario: Mapped[Usuario | None] = relationship(foreign_keys=[usuario_id])
+    marcado_por: Mapped[Usuario | None] = relationship(foreign_keys=[marcado_por_id])

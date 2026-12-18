@@ -363,16 +363,15 @@ def entrada_visita(vid: int, data: PersonasIn, db: Session = Depends(get_db), us
 
 
 # ---------------- Personas en planta ----------------
-def _grupo(u: Usuario) -> str | None:
+def grupo_de(u: Usuario) -> str | None:
     if u.rol == ROL_PLANTA:
         return u.subgrupo.nombre if u.subgrupo else None
     return u.departamento
 
 
-@router.get("/accesos/resumen")
-def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
-    ahora_local = _local(user.sede)
-    sedes = _sedes_de(db, user)
+def en_planta(db: Session, sedes: list[int], ahora_local: datetime):
+    """Empleados dentro (último movimiento de las últimas 24 h es un ingreso, con permiso o retardo autorizado) y los
+    que entraron tarde sin permiso y esperan autorización: [(movimiento, estado)]. También lo usa el pase de evacuación."""
     movs = db.scalars(select(MovimientoCaseta).where(
         MovimientoCaseta.clase == "persona", MovimientoCaseta.sede_id.in_(sedes),
         MovimientoCaseta.fecha >= ahora_local.date() - timedelta(days=1))
@@ -400,6 +399,14 @@ def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caset
             pendientes.append((m, "esperando" if estado == SOLICITADO else "sin_solicitud"))
     dentro.sort(key=lambda m: m.usuario.nombre)
     pendientes.sort(key=lambda x: x[0].usuario.nombre)
+    return dentro, pendientes
+
+
+@router.get("/accesos/resumen")
+def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
+    ahora_local = _local(user.sede)
+    sedes = _sedes_de(db, user)
+    dentro, pendientes = en_planta(db, sedes, ahora_local)
     vigentes = list(db.scalars(select(VisitaCaseta).where(VisitaCaseta.sede_id.in_(sedes), VisitaCaseta.cerrada.is_(None))))
     visitantes = sum(1 for v in vigentes for p in v.personas if p.dentro)
     return {
@@ -408,7 +415,7 @@ def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caset
         # Para buscar en la lista: operaciones (planta) por su área y administrativos por su departamento. «grupo»
         # es solo ese nombre (caseta sigue sin recibir puesto, nómina ni el campo departamento; ver vista_caseta.py)
         "empleados_dentro": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "desde_fecha": m.fecha.isoformat(),
-                              "operaciones": m.usuario.rol == ROL_PLANTA, "grupo": _grupo(m.usuario)}
+                              "operaciones": m.usuario.rol == ROL_PLANTA, "grupo": grupo_de(m.usuario)}
                              for m in dentro],
         # Llegaron tarde sin permiso: no cuentan hasta que se autorice su ingreso (esperando = ya se solicitó)
         "pendientes": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "estado": estado} for m, estado in pendientes],

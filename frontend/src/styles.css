@@ -4095,3 +4095,58 @@ html.pantalla-fija .app-caseta-contenido > .pendientes-ingreso { display: none; 
 /* Personas en planta (app de caseta): sin el resumen por tipo, la lista aprovecha ese espacio */
 .ep-lista { max-height: min(62vh, 560px); }
 .ep-filtros select { font-weight: 500; }
+
+/* ---------- Pase de lista de evacuación ---------- */
+.en-planta-btn.evac-activa { background: #d92d20 !important; color: #fff !important; border-color: #d92d20 !important; animation: evacPulso 1.6s ease-in-out infinite; }
+@keyframes evacPulso { 50% { box-shadow: 0 0 0 5px rgba(217, 45, 32, .35); } }
+.evac, .evac-iniciar { display: flex; flex-direction: column; gap: 10px; }
+.evac-cab { border-radius: 12px; padding: 10px 12px; background: #fff4ed; border: 1px solid #fed7c3; }
+.evac.emergencia .evac-cab { background: #fef3f2; border-color: #fecdca; }
+.evac-titulo { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #b42318; flex-wrap: wrap; }
+.evac-titulo .muted { color: var(--muted); }
+.evac-conteo { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; }
+.evac-conteo b { font-size: 30px; line-height: 1; font-family: Poppins, Inter, sans-serif; color: var(--text); }
+.evac-conteo span { font-size: 14px; color: var(--muted); }
+.evac-conteo em { margin-left: auto; font-style: normal; font-weight: 700; font-size: 13px; padding: 3px 10px; border-radius: 999px; }
+.evac-conteo em.faltan { background: #d92d20; color: #fff; }
+.evac-conteo em.completo { background: #12b76a; color: #fff; }
+.evac-barra { height: 8px; border-radius: 999px; background: rgba(0, 0, 0, .08); margin-top: 8px; overflow: hidden; }
+.evac-barra i { display: block; height: 100%; background: #12b76a; transition: width .3s; }
+.evac-filtros { display: flex; flex-wrap: wrap; gap: 8px; }
+.evac-filtros .ep-buscar, .evac-filtros select { flex: 1 1 100%; }
+.evac-filtros select { min-height: 40px; border-radius: 10px; }
+.evac-ver { display: flex; width: 100%; }
+.evac-ver button { flex: 1; justify-content: center; }
+.evac-lista { max-height: min(48vh, 460px); }
+.evac-persona { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 6px; border: 0; border-bottom: 1px solid var(--border);
+  background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
+.evac-persona:active { background: var(--bg); }
+.evac-persona.salvo { background: #ecfdf3; }
+.evac-datos { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.evac-datos b, .evac-datos small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evac-datos small { font-size: 12px; }
+.evac-ok { color: #12b76a; flex: none; }
+.evac-pend { color: #98a2b3; flex: none; }
+.evac-pie { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.evac-agregar { display: flex; gap: 6px; width: 100%; }
+.evac-agregar input { flex: 1; min-width: 0; min-height: 38px; border: 1px solid var(--border); border-radius: 10px; padding: 0 10px; font: inherit; }
+.btn.evac-cerrar { border-color: #fecdca; color: #b42318; background: #fef3f2; }
+.btn.evac-cerrar.activo { background: #d92d20; border-color: #d92d20; color: #fff; }
+.evac-iniciar p { display: flex; gap: 8px; margin: 0; font-size: 14px; color: var(--text); }
+.evac-iniciar p svg { flex: none; color: #d92d20; margin-top: 2px; }
+.modal-en-planta .modal-foot .espacio { flex: 1; }
+.aviso-evacuacion { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 12px; padding: 12px 14px; border: 0; border-radius: 12px;
+  background: #d92d20; color: #fff; font: inherit; text-align: left; cursor: pointer; animation: evacPulso 1.6s ease-in-out infinite; }
+.aviso-evacuacion.simulacro { background: #e04f16; }
+.aviso-evacuacion span { flex: 1; }
+.aviso-evacuacion em { font-style: normal; font-weight: 700; background: rgba(255, 255, 255, .2); padding: 4px 10px; border-radius: 8px; }
+.evac-historial { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
+.evac-hist-btn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--primary); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 4px 0; }
+.evac-hist-lista { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: 13px; }
+.evac-hist-item > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.evac-hist-item > button span { flex: 1; min-width: 0; }
+.evac-hist-item em { font-style: normal; font-weight: 700; font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.evac-hist-item em.faltan { background: #fef3f2; color: #b42318; }
+.evac-hist-item em.completo { background: #ecfdf3; color: #067647; }
+.evac-hist-detalle { padding: 6px 8px; font-size: 12px; }

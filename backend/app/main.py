@@ -19,7 +19,7 @@ from .models import ROL_CASETA
 from .vista_caseta import limpiar as limpiar_vista_caseta
 from .routers import (
     auth, calendario, cancelaciones as cancelaciones_router, catalogos, configuracion, consultas, correo, equipo, permisos,
-    politica, rotacion as rotacion_router, sedes, usuarios, vacaciones, bitacora as bitacora_router, sharepoint as sharepoint_router, fotos_sharepoint as fotos_router, caseta_acceso as caseta_acceso_router, caseta_accesos as caseta_accesos_router,
+    politica, rotacion as rotacion_router, sedes, usuarios, vacaciones, bitacora as bitacora_router, sharepoint as sharepoint_router, fotos_sharepoint as fotos_router, caseta_acceso as caseta_acceso_router, caseta_accesos as caseta_accesos_router, caseta_evacuacion as caseta_evacuacion_router,
     aprobacion_flujo as aprobacion_router, tipos_permiso as tipos_permiso_router, flujos as flujos_router, tipos_usuario as tipos_usuario_router, incapacidades as incapacidades_router, caseta as caseta_router, caseta_registro as caseta_registro_router, equipos as equipos_router, estimados as estimados_router, importar as importar_router, manuales as manuales_router, api_externa as api_externa_router, rol as rol_router, horas_extra as horas_extra_router, tipos_empleado as tipos_empleado_router, permutas as permutas_router,
 )
 
@@ -89,7 +89,7 @@ flujos_aprobacion.activar()
 eventos_solicitud.activar()
 
 for r in (auth, sedes, politica, importar_router, usuarios, catalogos, vacaciones, permisos, calendario, equipo, configuracion, consultas, correo,
-          rotacion_router, bitacora_router, sharepoint_router, fotos_router, caseta_acceso_router, caseta_accesos_router, aprobacion_router, tipos_permiso_router, flujos_router, tipos_usuario_router,
+          rotacion_router, bitacora_router, sharepoint_router, fotos_router, caseta_acceso_router, caseta_accesos_router, caseta_evacuacion_router, aprobacion_router, tipos_permiso_router, flujos_router, tipos_usuario_router,
           incapacidades_router, cancelaciones_router, caseta_router, caseta_registro_router, equipos_router, estimados_router, manuales_router, api_externa_router, rol_router, tipos_empleado_router, horas_extra_router, permutas_router):
     app.include_router(r.router)
 

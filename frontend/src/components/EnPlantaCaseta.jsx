@@ -1,20 +1,26 @@
 import { useEffect, useState } from 'react'
-import { Briefcase, Building2, Clock, HardHat, RefreshCw, Search, Users, X } from 'lucide-react'
+import { Briefcase, Building2, Clock, HardHat, RefreshCw, Search, Siren, Users, X } from 'lucide-react'
 import { api } from '../api'
 import { CASETA_VISITAS } from '../utils'
 import Avatar from './Avatar'
 import Modal from './Modal'
+import PaseEvacuacion, { HistorialEvacuacion, IniciarEvacuacion } from './PaseEvacuacion'
 
 /** Avisa al contador que hubo un ingreso o una salida (lo llama la pestaña Accesos). */
 export const avisarCambioAccesos = () => { try { window.dispatchEvent(new Event('caseta-accesos')) } catch { /* sin eventos */ } }
 
-/** Número de personas registradas en planta, siempre visible; al tocarlo, la lista de quiénes están dentro. */
+/** Número de personas registradas en planta, siempre visible; al tocarlo, la lista de quiénes están dentro. Desde ahí
+ *  caseta o GH inician el pase de lista de evacuación; mientras esté en curso, el botón se pone en rojo y abre el pase. */
 export default function EnPlantaCaseta({ className = '' }) {
   const [res, setRes] = useState(null)
   const [visitas, setVisitas] = useState([])
+  const [evac, setEvac] = useState(null)        // { activa, puede_iniciar }
   const [abierto, setAbierto] = useState(false)
+  const [iniciando, setIniciando] = useState(false)
+  const [cerrado, setCerrado] = useState(null)  // resumen del pase recién cerrado
   const cargar = () => {
     api('/caseta/accesos/resumen').then(setRes).catch(() => {})
+    api('/caseta/evacuacion').then(setEvac).catch(() => {})
     if (CASETA_VISITAS) api('/caseta/visitas').then(setVisitas).catch(() => {})
   }
   useEffect(() => {
@@ -25,23 +31,43 @@ export default function EnPlantaCaseta({ className = '' }) {
   }, [])
   const dentro = visitas.filter((v) => v.vigente && v.dentro > 0)
   const total = CASETA_VISITAS ? res?.total : res?.empleados   // sin visitas a la vista, solo cuenta empleados
+  const activa = evac?.activa
+  const abrir = () => { cargar(); setCerrado(null); setIniciando(false); setAbierto(true) }
+  const terminar = (r) => { setEvac((x) => ({ ...x, activa: null })); setCerrado(r); cargar() }
+  const titulo = activa ? 'Pase de lista de evacuación' : iniciando ? 'Iniciar pase de lista de evacuación' : `Personas en planta: ${total ?? '…'}`
   return (
     <>
-      <button className={`en-planta-btn ${className}`} onClick={() => { cargar(); setAbierto(true) }} title="Personas en planta">
-        <Users size={18} /> <b>{res ? total : '…'}</b> <span>en planta</span>
+      <button className={`en-planta-btn ${className} ${activa ? 'evac-activa' : ''}`} onClick={abrir} title={activa ? 'Pase de lista de evacuación en curso' : 'Personas en planta'}>
+        {activa ? <><Siren size={18} /> <b>{activa.a_salvo}/{activa.total}</b> <span>a salvo</span></>
+          : <><Users size={18} /> <b>{res ? total : '…'}</b> <span>en planta</span></>}
       </button>
       {abierto && (
-        <Modal titulo={`Personas en planta: ${total ?? '…'}`} onClose={() => setAbierto(false)} clase="modal-en-planta"
-          pie={<><button className="btn" onClick={cargar}><RefreshCw size={14} /> Actualizar</button><button className="btn btn-primary" onClick={() => setAbierto(false)}>Cerrar</button></>}>
-          <ListaEnPlanta res={res} />
-          {CASETA_VISITAS && <h4 className="fila" style={{ gap: 6, margin: '14px 0 6px' }}><Building2 size={16} /> Proveedores y visitas ({res?.visitantes ?? 0})</h4>}
-          {CASETA_VISITAS && !dentro.length && <div className="muted" style={{ padding: 8 }}>No hay proveedores ni visitas dentro.</div>}
-          {CASETA_VISITAS && dentro.map((v) => (
-            <div key={v.id} className="visita-grupo" style={{ marginTop: 6 }}>
-              <div className="fila" style={{ gap: 8 }}><b>{v.empresa}</b><div className="espacio" /><span className="muted" style={{ fontSize: 12 }}>{v.dentro} dentro · desde {v.hora}</span></div>
-              <div className="muted" style={{ fontSize: 12 }}>{v.personas.filter((p) => p.dentro).map((p) => p.nombre).join(', ')}</div>
-            </div>
-          ))}
+        <Modal titulo={titulo} onClose={() => setAbierto(false)} clase="modal-en-planta"
+          pie={activa || iniciando ? <button className="btn btn-primary" onClick={() => setAbierto(false)}>Cerrar ventana</button>
+            : <>{evac?.puede_iniciar && <button className="btn evac-cerrar" onClick={() => setIniciando(true)}><Siren size={14} /> Evacuación</button>}
+              <div className="espacio" />
+              <button className="btn" onClick={cargar}><RefreshCw size={14} /> Actualizar</button><button className="btn btn-primary" onClick={() => setAbierto(false)}>Cerrar</button></>}>
+          {activa ? <PaseEvacuacion inicial={activa} puedeCerrar={evac?.puede_iniciar} onCerrado={terminar}
+              onCambio={(x) => setEvac((v) => ({ ...v, activa: x }))} />
+            : iniciando ? <IniciarEvacuacion onCancelar={() => setIniciando(false)} onIniciada={(e) => { setIniciando(false); setEvac((x) => ({ ...x, activa: e })) }} />
+            : <>
+              {cerrado && (
+                <div className={`alerta ${cerrado.a_salvo === cerrado.total ? 'ok' : 'error'}`} style={{ marginTop: 0 }}>
+                  Pase de lista cerrado a las {cerrado.cerrada}: {cerrado.a_salvo} de {cerrado.total} a salvo
+                  {cerrado.a_salvo < cerrado.total && ` · faltaron: ${cerrado.personas.filter((p) => !p.a_salvo).map((p) => p.nombre).join(', ')}`}
+                </div>
+              )}
+              <ListaEnPlanta res={res} />
+              {evac?.puede_iniciar && <HistorialEvacuacion />}
+              {CASETA_VISITAS && <h4 className="fila" style={{ gap: 6, margin: '14px 0 6px' }}><Building2 size={16} /> Proveedores y visitas ({res?.visitantes ?? 0})</h4>}
+              {CASETA_VISITAS && !dentro.length && <div className="muted" style={{ padding: 8 }}>No hay proveedores ni visitas dentro.</div>}
+              {CASETA_VISITAS && dentro.map((v) => (
+                <div key={v.id} className="visita-grupo" style={{ marginTop: 6 }}>
+                  <div className="fila" style={{ gap: 8 }}><b>{v.empresa}</b><div className="espacio" /><span className="muted" style={{ fontSize: 12 }}>{v.dentro} dentro · desde {v.hora}</span></div>
+                  <div className="muted" style={{ fontSize: 12 }}>{v.personas.filter((p) => p.dentro).map((p) => p.nombre).join(', ')}</div>
+                </div>
+              ))}
+            </>}
         </Modal>
       )}
     </>

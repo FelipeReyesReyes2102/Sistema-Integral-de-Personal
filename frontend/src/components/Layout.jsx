@@ -8,6 +8,7 @@ import { api, elegirSede, sedeActiva } from '../api'
 import { useAuth } from '../auth'
 import { vistasDesde, marcarVistas, ROLES, esTI, puede, puedeConfig, puedeRolTrabajo, sinVacaciones } from '../utils'
 import Avatar from './Avatar'
+import AvisoEvacuacion from './AvisoEvacuacion'
 import CambiarPassword from './CambiarPassword'
 import PerfilUsuario from './PerfilUsuario'
 import { VERSION } from '../version'
@@ -226,6 +227,7 @@ export default function Layout() {
               {descripcion && <p>{descripcion}</p>}
             </div>
           )}
+          <AvisoEvacuacion user={user} />
           <Suspense fallback={<div className="pagina-cargando">Cargando…</div>}><Outlet /></Suspense>
         </main>
       </div>
