@@ -123,14 +123,14 @@ a { color: var(--primary); }
 <header class="portada">
   <div class="marca"><span class="sol" aria-hidden="true"></span> SIP-O · Sistema Integral de Personal · O-tek</div>
   <h1>Manual del empleado</h1>
-  <p class="lead">Cómo consultar tu saldo y pedir vacaciones, home office y permisos; qué ves de tus consultas médicas, incapacidades y retardos; y cómo mantener tus datos al día.</p>
+  <p class="lead">Cómo consultar tu saldo y pedir vacaciones, home office, permisos y permutas de día; qué ves de tus consultas médicas, incapacidades y retardos; y cómo mantener tus datos al día.</p>
   <div class="para"><span class="chip">Oficinas</span><span class="chip">Planta</span><span class="chip">Gerencias y jefes (para sus propias solicitudes)</span></div>
 </header>
 
 <div class="marco">
   <nav class="indice" aria-label="Contenido">
     <b>Contenido</b>
-    <ol><li><a href="#entrar">Entrar a SIP-O</a></li><li><a href="#pantalla">Tu pantalla</a></li><li><a href="#calendario">El calendario</a></li><li><a href="#saldo">Tu saldo de vacaciones</a></li><li><a href="#vacaciones">Pedir vacaciones</a></li><li><a href="#homeoffice">Home office</a></li><li><a href="#permisos">Permisos</a></li><li><a href="#equipo">Salida de equipo</a></li><li><a href="#estados">Mis solicitudes y estados</a></li><li><a href="#medico">Consultas médicas e incapacidades</a></li><li><a href="#retardo">Si llegas tarde a planta</a></li><li><a href="#qr">Tu QR para caseta</a></li><li><a href="#cumpleanos">Cumpleaños y aniversarios</a></li><li><a href="#cuenta">Tu información y contraseña</a></li><li><a href="#faq">Preguntas frecuentes</a></li></ol>
+    <ol><li><a href="#entrar">Entrar a SIP-O</a></li><li><a href="#pantalla">Tu pantalla</a></li><li><a href="#calendario">El calendario</a></li><li><a href="#saldo">Tu saldo de vacaciones</a></li><li><a href="#vacaciones">Pedir vacaciones</a></li><li><a href="#homeoffice">Home office</a></li><li><a href="#permisos">Permisos</a></li><li><a href="#permuta">Permuta de día</a></li><li><a href="#equipo">Salida de equipo</a></li><li><a href="#estados">Mis solicitudes y estados</a></li><li><a href="#medico">Consultas médicas e incapacidades</a></li><li><a href="#retardo">Si llegas tarde a planta</a></li><li><a href="#qr">Tu QR para caseta</a></li><li><a href="#cumpleanos">Cumpleaños y aniversarios</a></li><li><a href="#cuenta">Tu información y contraseña</a></li><li><a href="#faq">Preguntas frecuentes</a></li></ol>
   </nav>
   <main>
     <section id="entrar">
@@ -160,38 +160,121 @@ a { color: var(--primary); }
     <section id="permisos">
       <h2><span class="n">07</span>Permisos</h2>
       <p>Elige el día en el calendario, pulsa <span class="ui">Crear solicitud</span> y en <b>1. Tipo</b> elige <span class="ui">Permiso</span>. Después elige el <b>tipo de permiso</b>:</p><div class="tabla"><table><thead><tr><th>Tipo</th><th>Cuándo usarlo</th><th>Horario</th></tr></thead><tbody><tr><td><b>Llegada tarde</b></td><td>Entrarás después de tu hora de entrada.</td><td>Elige a qué hora llegarás.</td></tr><tr><td><b>Salida temprana</b></td><td>Saldrás antes de tu hora de salida.</td><td>Elige a qué hora te irás.</td></tr><tr><td><b>No asistir a planta</b></td><td>No irás a planta ese día (solo si tu sede lo tiene).</td><td>Todo el día.</td></tr></tbody></table></div><p>El horario se toma de <b>tu turno de ese día</b>, incluidos horarios especiales como el <i>Short Friday</i>. Indica también el <b>tiempo en nómina</b> (<i>con goce</i>, <i>sin goce</i> o <i>reposición de tiempo</i>), el comentario, quién autoriza y tu firma.</p><h3>El mismo permiso varios días</h3><p>Si necesitas el mismo permiso por horas en varios días (por ejemplo, llegar tarde toda una semana), elige el rango en el calendario. Se crea un permiso con el mismo horario por cada <b>día laboral</b> del rango:</p><ul><li>No cuenta tus descansos ni los festivos.</li><li>Tu jefe los aprueba o rechaza <b>todos juntos, una sola vez</b> (en SIP-O o en Teams).</li><li>Si algún día no es válido (por ejemplo, una fecha pasada o rebasa el límite del tipo), no se crea ninguno y el aviso te dice qué fecha falló.</li><li>Máximo 31 días naturales por solicitud.</li></ul><div class="nota "><strong>Límites</strong><p>Algunos permisos tienen un límite por mes, por año o en total. La ventana te muestra el límite, cuánto llevas y cuánto te queda. Cuentan tus borradores, pendientes y aprobados; si cancelas uno, se libera.</p></div><div class="nota "><strong>Caseta</strong><p>Cuando un permiso tuyo queda autorizado, caseta lo ve en su lista del día (y puede recibir un aviso por correo, si tu sede lo tiene activo).</p></div>
-    <div class="nota"><strong>Permuta de día</strong><p>Para trabajar un día que no te toca y descansar otro a cambio, elige el tipo <span class="ui">Permuta</span>. Ver el <a href="manual-permuta.html">Manual de permuta de día</a>.</p></div>
+    </section>
+    <section id="permuta">
+      <h2><span class="n">08</span>Permuta de día</h2>
+      <p>Una <b>permuta de día</b> es un cambio <b>1 a 1</b>: trabajas un día que según tu turno <b>no te toca</b> y, a cambio, descansas un día que <b>sí te toca</b> trabajar.</p>
+      <ul>
+        <li>El día que trabajas lo cubres con el <b>horario de tu turno para ese día de la semana</b>.</li>
+        <li>Puedes elegir el día de descanso en la misma solicitud o mandarlo <b>a tu saldo de permuta</b> para elegirlo después.</li>
+        <li>El saldo de permuta es <b>aparte de tus vacaciones</b>: no suma ni descuenta días de vacaciones.</li>
+        <li>La aprueban <b>tu jefe y después GH</b>.</li>
+      </ul>
+      <div class="nota"><strong>Ejemplo</strong><p>Trabajas el sábado 19 (tu día de descanso) con tu horario de 08:00 a 17:00, y a cambio descansas el lunes 28.</p></div>
+      <h3 id="permuta-reglas">Reglas</h3>
+      <div class="tabla"><table><thead><tr><th>Regla</th><th>Qué significa</th></tr></thead><tbody>
+        <tr><td><b>Día a trabajar</b></td><td>Solo un día que <b>no te toca</b> según tu turno o el rol de turnos de planta. SIP-O solo te muestra esos días.</td></tr>
+        <tr><td><b>Día de descanso</b></td><td>Solo un día que <b>sí te toca</b> trabajar.</td></tr>
+        <tr><td><b>Festivos</b></td><td>No se pueden elegir, ni para trabajar ni para descansar.</td></tr>
+        <tr><td><b>Días ocupados</b></td><td>No puedes elegir días que ya tengan vacaciones, otro permiso por días u otra permuta.</td></tr>
+        <tr><td><b>Fechas</b></td><td>Desde hoy y hasta <b>120 días</b> adelante. No se eligen días pasados.</td></tr>
+        <tr><td><b>Cantidad</b></td><td>Máximo <b>10 días</b> por solicitud, sumando días a trabajar y descansos con tu saldo.</td></tr>
+        <tr><td><b>Vencimiento</b></td><td>Los días que mandas a tu saldo tienen fecha límite para descansarlos. La define tu jefe al aprobar; si no pone ninguna, son <b>90 días</b> después del día trabajado.</td></tr>
+        <tr><td><b>Turno</b></td><td>Necesitas tener un turno asignado. Si no tienes, pide a GH que te asigne uno.</td></tr>
+      </tbody></table></div>
+      <h3 id="permuta-pedir">Cómo pedirla</h3>
+      <ol class="pasos">
+        <li><span>En <span class="ui">Mi calendario</span>, haz clic en un día y pulsa <span class="ui">Crear solicitud</span>.</span></li>
+        <li><span>En <b>1. Tipo</b> elige <span class="ui">Permuta</span> y pulsa <span class="ui">Elegir días de la permuta</span>.</span></li>
+      </ol>
+      <figure class="captura"><img src="img/emp-perm-tipo.jpg" alt="Nueva solicitud con el tipo Permuta elegido y el botón Elegir días de la permuta." loading="lazy"><figcaption>Tipo «Permuta» en la nueva solicitud.</figcaption></figure>
+      <p>Se abre la ventana <b>Permuta de día</b>:</p>
+      <ol class="pasos">
+        <li><span>En <b>Días a trabajar</b>, en <b>Trabajo el</b> elige el día que vas a trabajar. Cada opción muestra el horario que te toca cubrir.</span></li>
+        <li><span>En <b>Y descanso el</b> elige el día laborable que descansas a cambio, o deja <span class="ui">A mi saldo (lo elijo después)</span>.</span></li>
+        <li><span>Para cambiar más de un día, pulsa <span class="ui">Agregar día a trabajar</span>. Con el bote de basura quitas un renglón.</span></li>
+        <li><span>Escribe el <b>Motivo</b> (obligatorio) y revisa el <b>Jefe que aprueba</b>.</span></li>
+        <li><span>Revisa el <b>Resumen</b> y pulsa <span class="ui">Enviar a aprobación</span>.</span></li>
+      </ol>
+      <figure class="captura modal"><img src="img/emp-perm-ventana.jpg" alt="Ventana Permuta de día con dos días a trabajar: uno con descanso el lunes 28 y otro a su saldo." loading="lazy"><figcaption>Un día con su descanso elegido y otro que va a tu saldo.</figcaption></figure>
+      <figure class="captura"><img src="img/emp-perm-enviada.jpg" alt="Aviso Permuta enviada: la aprueban tu jefe y después GH." loading="lazy"><figcaption>Confirmación del envío.</figcaption></figure>
+      <h3 id="permuta-saldo">Tu saldo de permuta</h3>
+      <p>En la misma ventana, en <b>Mi saldo de permuta</b>, ves cuántos días tienes y en qué estado está cada uno:</p>
+      <div class="tabla"><table><thead><tr><th>Estado</th><th>Qué significa</th></tr></thead><tbody>
+        <tr><td><span class="estado e-solicitado">Por aprobar</span></td><td>La permuta aún no la aprueban tu jefe y GH.</td></tr>
+        <tr><td><span class="estado e-jefe">Por trabajar</span></td><td>Ya está aprobada, pero todavía no llega el día que vas a trabajar.</td></tr>
+        <tr><td><span class="estado e-validado">Disponible</span></td><td>Ya lo trabajaste: puedes elegir cuándo descansarlo antes de que venza.</td></tr>
+        <tr><td><span class="estado e-solicitado">Descanso por aprobar</span></td><td>Ya elegiste el descanso y espera aprobación.</td></tr>
+        <tr><td><span class="estado e-validado">Descanso aprobado</span></td><td>El día de descanso ya está aprobado.</td></tr>
+        <tr><td><span class="estado e-rechazado">Vencido</span></td><td>Pasó la fecha límite sin elegir el descanso: ese día ya no se puede usar.</td></tr>
+      </tbody></table></div>
+      <p>También ves el <b>próximo vencimiento</b>, para que no se te pase.</p>
+      <div class="nota aviso"><strong>No dejes vencer tus días</strong><p>Un día que se vence en tu saldo se pierde. Elige tu descanso antes de la fecha que aparece en «vence».</p></div>
+      <h3 id="permuta-usar-saldo">Descansar con tu saldo</h3>
+      <p>Cuando tienes días <b>disponibles</b> (ya trabajados y aprobados):</p>
+      <ol class="pasos">
+        <li><span>Abre una nueva solicitud de <span class="ui">Permuta</span> como en el <a href="#permuta-pedir">Cómo pedirla</a>.</span></li>
+        <li><span>En <b>Mi saldo de permuta</b> pulsa <span class="ui">Descansar un día con mi saldo</span>.</span></li>
+        <li><span>En <b>Descanso con mi saldo el</b> elige el día laborable que vas a descansar. Solo aparecen días antes del vencimiento de tus días disponibles.</span></li>
+        <li><span>Escribe el motivo y pulsa <span class="ui">Enviar a aprobación</span>.</span></li>
+      </ol>
+      <p>No necesitas trabajar otro día para usar tu saldo. SIP-O usa primero los días que <b>vencen antes</b>.</p>
+      <h3 id="permuta-aprobacion">Aprobación y seguimiento</h3>
+      <ul>
+        <li>Primero la revisa <b>tu jefe</b> (en SIP-O o en Teams) y después <b>GH</b>.</li>
+        <li>Si mandaste días a tu saldo, tu jefe pone hasta cuándo puedes descansarlos.</li>
+        <li>La sigues en <span class="ui">Mis solicitudes</span>, en el filtro <b>Permisos</b>, como <b>Permuta de día</b>.</li>
+      </ul>
+      <figure class="captura"><img src="img/emp-perm-solicitudes.jpg" alt="Mis solicitudes con una permuta de día por responder." loading="lazy"><figcaption>La permuta en Mis solicitudes.</figcaption></figure>
+      <p>Haz clic en la solicitud para ver el detalle: en <b>Días de la permuta</b> aparece cada día que trabajas, su horario y su descanso o «A su saldo» con su vencimiento.</p>
+      <figure class="captura modal"><img src="img/emp-perm-detalle.jpg" alt="Detalle de la solicitud de permuta con los días a trabajar y sus descansos." loading="lazy"><figcaption>Detalle de la permuta.</figcaption></figure>
+      <h3 id="permuta-aprobada">Cuando se aprueba</h3>
+      <ul>
+        <li>Tu calendario cambia: el día que trabajas cuenta como <b>laborable</b> y el día de descanso como <b>descanso</b>.</li>
+        <li>En tu calendario aparecen los dos días de la permuta: el de trabajo y el de descanso.</li>
+        <li>Vacaciones, permisos y asistencia toman en cuenta el cambio. Por ejemplo, si pides vacaciones, tu día de descanso de la permuta no se descuenta.</li>
+        <li>El día que trabajas entras y sales con el horario de tu turno para ese día de la semana.</li>
+      </ul>
+      <div class="nota ok"><strong>Si no te la aprueban</strong><p>Si tu jefe o GH la rechazan, tu calendario no cambia: el día sigue siendo de descanso y no se suma nada a tu saldo.</p></div>
+      <h3 id="permuta-faq">Dudas frecuentes de la permuta</h3>
+      <details><summary>No aparece el tipo «Permuta».</summary><p>Tu sede no lo tiene activo. Pregunta a GH.</p></details>
+      <details><summary>No aparece el día que quiero trabajar.</summary><p>Solo aparecen días que no te tocan, que no son festivos, que no están ocupados y que están dentro de los próximos 120 días.</p></details>
+      <details><summary>Dice «ya te toca trabajar».</summary><p>Ese día es laborable para ti. Para trabajar elige un día de descanso; los días laborables son para descansar.</p></details>
+      <details><summary>Dice que no tengo turno asignado.</summary><p>La permuta usa el horario de tu turno. Pide a GH que te asigne uno.</p></details>
+      <details><summary>¿Cuenta como vacaciones?</summary><p>No. El saldo de permuta es aparte y no suma ni descuenta días de vacaciones.</p></details>
+      <details><summary>¿Puedo cambiar varios días a la vez?</summary><p>Sí, hasta 10 días por solicitud entre días a trabajar y descansos con tu saldo.</p></details>
+      <details><summary>Se me venció un día del saldo.</summary><p>Un día vencido ya no se puede usar. Si hubo un motivo especial, coméntalo con tu jefe o GH.</p></details>
     </section>
     <section id="equipo">
-      <h2><span class="n">08</span>Salida de equipo</h2>
+      <h2><span class="n">09</span>Salida de equipo</h2>
       <p>Si tu sede usa el permiso <b>Salida de equipo</b> (para sacar de la empresa una laptop o un equipo de escritorio), en tu calendario aparece en <b>gris</b> con un icono de monitor y tiene su propia capa.</p><ul><li><b>No cuenta como permiso</b>: no suma en tus permisos del año ni en los límites de permisos, y no descuenta vacaciones.</li><li>Tu jefe la aprueba o la rechaza como las demás solicitudes, en SIP-O o en Teams.</li><li>La sigues en <span class="ui">Mis solicitudes</span>, igual que lo demás.</li></ul>
     </section>
     <section id="estados">
-      <h2><span class="n">09</span>Mis solicitudes y estados</h2>
+      <h2><span class="n">10</span>Mis solicitudes y estados</h2>
       <p>Abre <span class="ui">Mis solicitudes</span> en el menú (en el celular, <i>Solicitudes</i> en la barra de abajo). Tiene dos pestañas:</p><ul><li><b>Pendientes</b>: lo que enviaste y espera respuesta, y tus borradores.</li><li><b>Historial</b>: lo ya aprobado, rechazado o cancelado. Puedes filtrar por estado y por año.</li></ul><p>Cada fila dice <b>quién la aprueba</b> (o quién la aprobó o la rechazó), qué pediste, las fechas, la duración, tu comentario y el estado. Arriba puedes filtrar por tipo: vacaciones, home office, permisos, incapacidades o salida de equipo. Haz <b>clic en una fila</b> para ver el detalle: fechas, duración, cuándo la pediste, quién la aprueba y quién la revisó, comentarios, el motivo si la rechazaron y tu firma. Con <span class="ui">Ver en mi calendario</span> vas a esos días.</p><div class="nota ok"><strong>Aviso de cambios</strong><p>Cuando te aprueban o rechazan una solicitud, aparece un <b>número rojo</b> junto a <i>Mis solicitudes</i> en el menú y en la pestaña <i>Historial</i>, y esas filas salen resaltadas con un punto rojo. Al entrar a Mis solicitudes el número se borra. Cada navegador (computadora o celular) lleva su propia cuenta.</p></div><div class="tabla"><table><thead><tr><th>Estado</th><th>Qué significa</th><th>Qué puedes hacer</th></tr></thead><tbody><tr><td><span class="estado e-borrador">Borrador</span></td><td>Guardada, aún no enviada. Ya aparta tus días.</td><td>Editar, firmar y enviar, o eliminar.</td></tr><tr><td><span class="estado e-solicitado">Solicitado</span></td><td>Enviada; espera a tu jefe.</td><td>Cancelarla.</td></tr><tr><td><span class="estado e-jefe">Aprobada · falta GH</span></td><td>Tu sede pide dos aprobaciones: el jefe ya aprobó, falta GH.</td><td>Esperar a GH.</td></tr><tr><td><span class="estado e-validado">Validado</span></td><td>Aprobada. Los días ya cuentan como tomados.</td><td>Para cancelarla, pídelo a tu jefe o a GH.</td></tr><tr><td><span class="estado e-rechazado">Rechazado</span></td><td>No fue aprobada; verás el motivo.</td><td>Hacer una nueva solicitud.</td></tr><tr><td><span class="estado e-cancelado">Cancelado</span></td><td>Se canceló; los días regresan a tu saldo.</td><td>—</td></tr></tbody></table></div><p>Para <b>editar, enviar, cancelar o eliminar</b> un registro, en Mi calendario haz <b>doble clic</b> en su capa (por ejemplo <i>Vacaciones</i>): se abre la lista de esos registros con sus botones.</p><p>Tu jefe puede aprobar en SIP-O o desde <b>Teams</b>; si aprueba en Teams, SIP-O lo refleja en uno o dos minutos.</p>
     </section>
     <section id="medico">
-      <h2><span class="n">10</span>Consultas médicas e incapacidades</h2>
+      <h2><span class="n">11</span>Consultas médicas e incapacidades</h2>
       <p>Cuando el servicio médico te atiende, la consulta aparece en tu calendario (capa de consultas). Las incapacidades también las sigues en <span class="ui">Mis solicitudes</span>. Tú ves el detalle completo (síntomas, diagnóstico, medicamentos e indicaciones); tu jefe solo ve que hubo una consulta y su horario.</p><h3>Si te dan incapacidad</h3><ul><li>Se registra en la consulta y se envía a tu jefe para que la valide; GH recibe un aviso.</li><li>En tu calendario aparece <b>tenue</b> mientras está por validar y <b>sólida</b> al validarse.</li><li>Tu jefe puede ajustar los días al validarla: verás las fechas autorizadas y también las que registró el médico.</li><li>Si la rechaza, verás el motivo en el detalle de la consulta.</li></ul>
     </section>
     <section id="retardo">
-      <h2><span class="n">11</span>Si llegas tarde a planta</h2>
+      <h2><span class="n">12</span>Si llegas tarde a planta</h2>
       <p>Si llegas después de tu hora de entrada sin un permiso aprobado, caseta registra tu llegada y pide a tu jefe (o a GH, si tu jefe no está en planta) que autorice tu ingreso. Espera en caseta: tu jefe lo recibe en Teams y en SIP-O.</p><p>El registro queda en tus permisos como <b>llegada tarde</b>, con la hora en que llegaste. Si te lo niegan, verás el motivo.</p><div class="nota ok"><strong>Mejor avísalo antes</strong><p>Si sabes que llegarás tarde, pide el permiso de llegada tarde con anticipación: caseta lo verá autorizado y no tendrás que esperar.</p></div>
     </section>
     <section id="qr">
-      <h2><span class="n">12</span>Tu QR para caseta</h2>
+      <h2><span class="n">13</span>Tu QR para caseta</h2>
       <p>En <b>Mi información</b> (pulsa tu nombre, abajo del menú) está <b>Mi QR para caseta</b>. Muéstralo en caseta cuando salgas o entres con un permiso por horas: caseta lo escanea, registra tu movimiento y revisa que tu permiso esté aprobado. Puedes imprimirlo con <span class="ui">Imprimir gafete</span> o pedirlo a GH.</p><p>Si no ves esta sección, tu sede no usa el QR: caseta registra tu salida o tu entrada directamente en tu permiso.</p><div class="nota"><strong>Es personal</strong><p>No compartas tu QR: identifica tu salida y tu entrada.</p></div>
     </section>
     <section id="cumpleanos">
-      <h2><span class="n">13</span>Cumpleaños y aniversarios</h2>
+      <h2><span class="n">14</span>Cumpleaños y aniversarios</h2>
       <p>En tu calendario aparecen los <b>cumpleaños</b> y los <b>aniversarios en la empresa</b> de todo el personal activo de tu sede, cada uno con su capa (<i>Cumpleaños</i> y <i>Aniversarios</i>). Del cumpleaños solo se muestra el día y el mes, nunca el año ni la edad.</p><h3>Ocultarlos de tu calendario</h3><ol class="pasos"><li><span>En Mi calendario, haz <b>doble clic</b> en la capa <i>Cumpleaños</i> (o <i>Aniversarios</i>) y pulsa <span class="ui">Preferencias</span>.</span></li><li><span>Desmarca <b>Ver cumpleaños en mi calendario</b> o <b>Ver aniversarios en la empresa en mi calendario</b>.</span></li><li><span>El cambio se guarda solo. Puedes volver a marcarlos cuando quieras.</span></li></ol><div class="nota "><strong>Próximos 30 días</strong><p>Al ocultarlos también se ocultan tu cumpleaños y tu aniversario en el calendario. En Preferencias ves los cumpleaños de los próximos 30 días.</p></div>
     </section>
     <section id="cuenta">
-      <h2><span class="n">14</span>Tu información y contraseña</h2>
+      <h2><span class="n">15</span>Tu información y contraseña</h2>
       <ul><li>Pulsa tu nombre (abajo del menú) para abrir <b>Mi información</b>: datos laborales (nómina, sede, ingreso, jornada, turno, grupo, jefe), contacto (correos, teléfono, dirección y contacto de emergencia) y cumpleaños.</li><li>Con <span class="ui">Editar mis datos</span> actualizas tu teléfono, correo personal, dirección, contacto de emergencia y fecha de nacimiento. Nombre, nómina, puesto y datos laborales los cambia GH.</li><li>Desde ahí también puedes <span class="ui">Cambiar contraseña</span> (si entras con usuario y contraseña) o <span class="ui">Salir</span>.</li></ul><div class="nota "><strong>Confirmación cada 6 meses</strong><p>A los 6 meses de tu registro, o de la última vez que cambiaste o confirmaste tus datos, al entrar aparece <b>Confirma tus datos</b>. Corrige lo que haya cambiado y pulsa <span class="ui">Confirmar y continuar</span>. Hasta hacerlo puedes consultar, pero no registrar nada. En <i>Mi información</i> ves la fecha de tu próxima confirmación.</p></div>
     </section>
     <section id="faq">
-      <h2><span class="n">15</span>Preguntas frecuentes</h2>
+      <h2><span class="n">16</span>Preguntas frecuentes</h2>
       <details><summary>No me deja seleccionar unos días.</summary><p>Son fechas pasadas, posteriores al vencimiento del periodo o superan tus días disponibles. Revisa tu saldo en la tarjeta de vacaciones.</p></details><details><summary>¿Por qué me descuentan menos días de los que seleccioné?</summary><p>Solo cuentan tus días laborales: fines de semana, descansos del ciclo y festivos de tu sede no se descuentan. El formulario te dice cuáles no cuentan.</p></details><details><summary>Me sale que debo tomar días seguidos.</summary><p>Es el bloque obligatorio del periodo. Pide ese bloque primero o una cantidad de días sueltos que todavía te permita completarlo.</p></details><details><summary>¿Puedo editar una solicitud enviada?</summary><p>No. Cancélala mientras esté en <i>Solicitado</i> (doble clic en su capa abre la lista con el botón para cancelar) y crea una nueva. Los borradores sí se editan.</p></details><details><summary>No aparece el jefe que busco como sustituto.</summary><p>Solo aparecen jefes de tu sede. Pide a GH que revise tu jefe directo y tu sede.</p></details><details><summary>En mis datos no aparece un jefe directo.</summary><p>Si eres de planta y no tienes jefe directo, en tus datos verás a los <b>jefes de tu área o grupo</b>. Ellos aprueban tus solicitudes.</p></details><details><summary>Me pide confirmar mis datos y no me deja registrar nada.</summary><p>Es la confirmación de cada 6 meses: revisa tus datos y pulsa Confirmar y continuar.</p></details>
     </section>
   </main>
