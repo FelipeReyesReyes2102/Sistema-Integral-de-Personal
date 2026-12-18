@@ -4017,3 +4017,68 @@ html.pantalla-fija .accesos-desplazable > .permisos-hoy .permisos-cab { flex: no
 html.pantalla-fija .accesos-desplazable > .permisos-hoy .permisos-cuerpo { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 html.pantalla-fija .app-caseta-contenido > .pendientes-ingreso { display: none; }
 @media (max-width: 379px) { .acc-vista button svg { display: none; } .acc-vista button { font-size: 13px; } }
+
+/* App de caseta: el ícono abre el menú de usuario (quién tiene la sesión, cambiar de persona, cerrar sesión) */
+.caseta-menu { position: relative; flex: none; }
+.caseta-menu-btn { display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 3px; border: 0; border-radius: 12px;
+  background: rgba(255, 255, 255, .12); color: #fff; cursor: pointer; }
+.caseta-menu-btn:active, .caseta-menu-btn[aria-expanded="true"] { background: rgba(255, 255, 255, .26); }
+.caseta-menu-btn .app-caseta-icono { display: block; }
+.caseta-menu-flecha { opacity: .85; transition: transform .15s; }
+.caseta-menu-btn[aria-expanded="true"] .caseta-menu-flecha { transform: rotate(180deg); }
+.caseta-menu-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; width: min(300px, calc(100vw - 24px));
+  max-height: calc(100vh - 90px); overflow-y: auto; background: var(--card, #fff); color: var(--text, #1f2937);
+  border-radius: 14px; box-shadow: 0 12px 32px rgba(15, 30, 60, .28); padding: 10px; animation: menuCaseta .14s ease-out; }
+@keyframes menuCaseta { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.caseta-menu-yo { display: flex; align-items: center; gap: 10px; padding: 6px 6px 10px; border-bottom: 1px solid var(--border, #e5e7eb); }
+.caseta-menu-yo > div { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.caseta-menu-yo span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.caseta-menu-yo b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; }
+.caseta-menu-titulo { display: flex; align-items: center; gap: 6px; margin: 10px 6px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.caseta-menu-nota { font-size: 13px; padding: 4px 6px 6px; }
+.caseta-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 6px; border: 0; border-radius: 10px;
+  background: none; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.caseta-menu-item .cmi-nombre { flex: 1; min-width: 0; }
+.caseta-menu-item:hover, .caseta-menu-item:active { background: var(--bg, #f3f5f9); }
+.caseta-menu-item:disabled { opacity: .6; }
+.caseta-menu-salir { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 10px; padding: 10px;
+  border: 1px solid #f3c4c4; border-radius: 10px; background: #fdf2f2; color: #b42318; font: inherit; font-weight: 600; cursor: pointer; }
+.caseta-menu-salir:active { background: #fbe1e1; }
+
+/* Personas en planta: resumen por tipo, buscador y filtro por departamento (administrativos) o área (operaciones) */
+.modal-en-planta .modal-body { padding-top: 6px; }
+.en-planta { display: flex; flex-direction: column; gap: 10px; }
+.ep-resumen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ep-resumen button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px; min-width: 0;
+  border: 1px solid var(--border, #e5e7eb); border-radius: 12px; background: var(--card, #fff); color: inherit; font: inherit; cursor: pointer; }
+.ep-resumen button b { font-size: 22px; line-height: 1; font-family: Poppins, Inter, sans-serif; }
+.ep-resumen button span { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ep-resumen button.activo { border-color: var(--primary, #24508f); background: var(--primary, #24508f); color: #fff; }
+.ep-resumen button.activo span { color: rgba(255, 255, 255, .88); }
+.ep-filtros { display: flex; flex-wrap: wrap; gap: 8px; }
+.ep-buscar { flex: 1 1 180px; display: flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 40px;
+  border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: var(--card, #fff); color: var(--muted); }
+.ep-buscar input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; color: var(--text, #1f2937); padding: 8px 0; }
+.ep-buscar button { border: 0; background: none; color: var(--muted); padding: 4px; cursor: pointer; display: inline-flex; }
+.ep-filtros select { flex: 1 1 160px; min-height: 40px; border-radius: 10px; }
+.ep-nota { margin: -2px 2px 0; font-size: 12px; }
+.ep-lista { display: flex; flex-direction: column; gap: 12px; max-height: min(52vh, 460px); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+.ep-vacio { padding: 18px 8px; text-align: center; }
+.ep-grupo h5 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; margin: 0 0 4px; padding: 6px 8px;
+  border-radius: 8px; background: var(--bg, #f3f5f9); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--primary, #24508f); }
+.ep-grupo h5 span { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--primary, #24508f); color: #fff; text-align: center; font-size: 11px; }
+.ep-persona { display: flex; align-items: center; gap: 10px; padding: 7px 6px; border-bottom: 1px solid var(--border, #eef0f4); }
+.ep-persona:last-child { border-bottom: 0; }
+.ep-datos { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.ep-datos b, .ep-datos small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-datos small { font-size: 12px; }
+.ep-hora { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
+  background: #e8f5ee; color: #1d7a46; font-size: 12px; font-weight: 600; }
+@media (max-width: 379px) { .ep-resumen button { padding: 8px 6px; } .ep-resumen button b { font-size: 19px; } .ep-resumen button span svg { display: none; } }
+/* La ventana se abre desde la barra (texto blanco): que use el color normal del texto */
+.app-caseta-barra .overlay { color: var(--text); }
+.ep-resumen button { color: var(--text); }
+.ep-resumen button.activo { color: #fff; }
+.ep-resumen { grid-template-columns: .75fr 1.2fr 1.1fr; }
+.ep-resumen button span svg { display: none; }

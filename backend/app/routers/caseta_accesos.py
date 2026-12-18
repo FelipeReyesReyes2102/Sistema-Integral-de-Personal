@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from .. import horarios
 from ..database import get_db
-from ..models import RECHAZADO, SOLICITADO, TIPO_RETARDO, VALIDADO, MovimientoCaseta, Permiso, MovimientoVisita, Usuario, VisitaCaseta, VisitaPersona
+from ..models import RECHAZADO, ROL_PLANTA, SOLICITADO, TIPO_RETARDO, VALIDADO, MovimientoCaseta, Permiso, MovimientoVisita, Usuario, VisitaCaseta, VisitaPersona
 from ..security import ahora, auditar
 from ..sedes import ahora_en
 from .caseta import _persona, _sedes, require_caseta
@@ -363,6 +363,12 @@ def entrada_visita(vid: int, data: PersonasIn, db: Session = Depends(get_db), us
 
 
 # ---------------- Personas en planta ----------------
+def _grupo(u: Usuario) -> str | None:
+    if u.rol == ROL_PLANTA:
+        return u.subgrupo.nombre if u.subgrupo else None
+    return u.departamento
+
+
 @router.get("/accesos/resumen")
 def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caseta)):
     ahora_local = _local(user.sede)
@@ -399,7 +405,10 @@ def resumen(db: Session = Depends(get_db), user: Usuario = Depends(require_caset
     return {
         "empleados": len(dentro), "visitantes": visitantes, "total": len(dentro) + visitantes,
         "empresas": len(vigentes),
-        "empleados_dentro": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "desde_fecha": m.fecha.isoformat()}
+        # Para buscar en la lista: operaciones (planta) por su área y administrativos por su departamento. «grupo»
+        # es solo ese nombre (caseta sigue sin recibir puesto, nómina ni el campo departamento; ver vista_caseta.py)
+        "empleados_dentro": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "desde_fecha": m.fecha.isoformat(),
+                              "operaciones": m.usuario.rol == ROL_PLANTA, "grupo": _grupo(m.usuario)}
                              for m in dentro],
         # Llegaron tarde sin permiso: no cuentan hasta que se autorice su ingreso (esperando = ya se solicitó)
         "pendientes": [{**_persona(m.usuario), "desde": _hhmm(m.hora), "estado": estado} for m, estado in pendientes],

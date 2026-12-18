@@ -84,3 +84,25 @@ def test_solo_gh_configura():
     ana = login("ana@empresa.com", "Cambiar123")
     assert ana.get("/api/admin/caseta").status_code == 403
     assert ana.post("/api/admin/caseta/dispositivos", json={"nombre": "x1"}).status_code == 403
+
+
+def test_cambiar_de_usuario_cierra_la_sesion_anterior():
+    from app.models import Sesion
+    gh = _gh()
+    d = gh.post("/api/admin/caseta/dispositivos", json={"nombre": "Celular cambio"}).json()
+    nombres = ("Rosa Turno Uno", "Mario Turno Dos")
+    for n in nombres:
+        gh.post("/api/admin/caseta/personal", json={"nombre": n})
+    personal = gh.get("/api/admin/caseta").json()["personal"]
+    rosa, mario = (next(p for p in personal if p["nombre"] == n)["id"] for n in nombres)
+    tel = TestClient(app)
+    assert tel.post("/api/caseta-acceso/activar", json={"codigo": d["codigo"]}).status_code == 200
+    assert tel.post("/api/caseta-acceso/entrar", json={"usuario_id": rosa}).status_code == 200
+    tel.headers["X-CSRF-Token"] = tel.cookies["sip_csrf"]
+    # Desde el menú de la app: elige a otra persona en turno
+    r = tel.post("/api/caseta-acceso/entrar", json={"usuario_id": mario})
+    assert r.status_code == 200, r.text
+    tel.headers["X-CSRF-Token"] = tel.cookies["sip_csrf"]
+    assert tel.get("/api/auth/me").json()["display_name"] == "Mario Turno Dos"
+    with SessionLocal() as db:
+        assert db.query(Sesion).filter(Sesion.usuario_id == rosa).count() == 0

@@ -271,3 +271,18 @@ def test_llegada_tarde_por_motivo_general_entra_sin_retardo_ni_solicitud(monkeyp
     assert cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid,
                                                           "motivo_general": "Tráfico"}).status_code == 422
     _sin_turno(uid)
+
+
+def test_en_planta_trae_departamento_o_area_sin_datos_personales():
+    """Lista de personas en planta: administrativos por departamento y operaciones por área (solo ese nombre)."""
+    cas = _caseta()
+    uid = _usuario("ana@empresa.com")
+    _sin_turno(uid)
+    cas.post("/api/caseta/accesos/empleado", json={"tipo": "entrada", "usuario_id": uid})
+    with SessionLocal() as db:
+        depto = db.get(Usuario, uid).departamento
+    res = cas.get("/api/caseta/accesos/resumen").json()
+    yo = next(e for e in res["empleados_dentro"] if e["usuario_id"] == uid)
+    assert yo["operaciones"] is False and yo["grupo"] == depto
+    for e in res["empleados_dentro"]:
+        assert not {"numero_empleado", "puesto", "departamento"} & e.keys()

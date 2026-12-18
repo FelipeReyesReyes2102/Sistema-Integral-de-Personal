@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models import ROL_CASETA, DispositivoCaseta, Sede, Sesion, Usuario
-from ..security import ahora, auditar, crear_sesion, password_inutilizable, puede_usar_password, require_permiso
+from ..security import ahora, auditar, cerrar_sesion, crear_sesion, password_inutilizable, puede_usar_password, require_permiso
 
 require_correo = require_permiso("configuracion.correo")  # Configuración → Correo y caseta
 from ..sedes import Alcance, alcance
@@ -115,6 +115,10 @@ def entrar(data: EntrarIn, request: Request, response: Response, db: Session = D
     if not u or not u.activo or u.rol != ROL_CASETA or u.sede_id != d.sede_id:
         raise HTTPException(403, "Esa persona no está registrada como personal de caseta de esta sede.")
     d.ultimo_uso = ahora()
+    # Cambio de usuario desde el menú de la app: se cierra la sesión de quien estaba antes en este dispositivo
+    previa = cerrar_sesion(request, db)
+    if previa and previa.usuario_id != u.id:
+        auditar(db, "logout", usuario_id=previa.usuario_id, detalle=f"cambio de usuario en caseta · {d.nombre}", request=request)
     sesion = crear_sesion(db, response, u, "dispositivo", request)
     sesion.dispositivo_id = d.id
     auditar(db, "login", usuario_id=u.id, detalle=f"caseta · {d.nombre}", request=request)
