@@ -3965,3 +3965,17 @@ html.pantalla-fija .acc-controles .acc-modo button { padding: 7px 4px; }
   .acc-fila.con-escaner .acc-controles, .acc-fila .acc-controles { gap: 5px; }
   .acc-controles .acc-modo button, html.pantalla-fija .acc-controles .acc-modo button { padding: 6px 4px; }
 }
+/* Búsqueda manual: los resultados flotan sobre la pantalla para que nada se mueva */
+.acc-buscador { position: relative; }
+.acc-resultados { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: min(50dvh, 320px); overflow-y: auto;
+  margin: 0; padding: 4px; background: var(--card, #fff); border: 1px solid var(--border, #d0d7e2); border-radius: 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .18); }
+.ingreso-cuenta.salida { background: #fff4ec; color: #9a3412; }
+.ingreso-fila.salida { border-left-color: #c2410c !important; }
+.ingreso-fila.salida > svg { color: #c2410c; }
+/* Registros de hoy fijo: su encabezado no se mueve y solo la lista se desplaza; visitas debajo con su propio desplazamiento */
+html.pantalla-fija .app-caseta-contenido > .accesos-desplazable { display: flex; flex-direction: column; overflow: hidden; }
+html.pantalla-fija .accesos-desplazable > .registros-hoy { flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; overflow: hidden; }
+html.pantalla-fija .registros-hoy .registros-cab { flex: none; }
+html.pantalla-fija .registros-hoy .registros-lista { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+html.pantalla-fija .accesos-desplazable > .visitas-card { flex: 0 1 auto; max-height: 38%; overflow-y: auto; overscroll-behavior: contain; }
+html.pantalla-fija .accesos-empleados { overflow: visible; max-height: none; }

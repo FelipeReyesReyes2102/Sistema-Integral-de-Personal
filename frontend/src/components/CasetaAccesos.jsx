@@ -5,7 +5,7 @@ import { MODO_CASETA } from '../appCaseta'
 import { useAuth } from '../auth'
 import Avatar from './Avatar'
 import Modal from './Modal'
-import { EscanerFijo, MovimientosHoy } from './CasetaEscaneo'
+import { EscanerFijo } from './CasetaEscaneo'
 import { avisarCambioAccesos } from './EnPlantaCaseta'
 import { minutosDespues } from './CasetaSalidaTarde'
 
@@ -184,8 +184,13 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
   // Captura manual: con escáner, un número es la nómina (se registra como si leyera su QR); texto, busca por nombre
   const esNomina = qr && /^\d+$/.test(q.trim())
   useEffect(() => {
-    if (!q.trim() || esNomina) { setLista([]); return undefined }
-    const t = setTimeout(() => api('/caseta/empleados', { query: { q, limite: 8 } }).then(setLista).catch(() => setLista([])), 250)
+    if (!q.trim()) { setLista([]); return undefined }
+    // Por nómina: la persona con ese número exacto (igual que si leyera su QR); por texto: búsqueda por nombre
+    const buscar = esNomina
+      ? () => api('/caseta/persona-qr', { query: { codigo: q.trim() } })
+        .then((p) => api('/caseta/empleados', { query: { usuario_id: p.usuario_id } }))
+      : () => api('/caseta/empleados', { query: { q, limite: 8 } })
+    const t = setTimeout(() => buscar().then(setLista).catch(() => setLista([])), 250)
     return () => clearTimeout(t)
   }, [q])
 
@@ -276,6 +281,7 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
       </div>
       {eligeGeneral && <MotivoGeneralModal valor={general}
         onAceptar={(m) => { setGeneral(m); setEligeGeneral(false) }} onCancelar={() => setEligeGeneral(false)} />}
+      <div className="acc-buscador">
       <form className="acc-manual" onSubmit={(e) => {
         e.preventDefault()
         if (esNomina) { leido(q.trim()); setQ('') } else if (lista.length === 1) elegir(lista[0])
@@ -286,20 +292,21 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
         </div>
         {qr && <button className="btn btn-primary" disabled={!esNomina || ocupado}>Registrar</button>}
       </form>
+        {lista.length > 0 && (
+          <div className="caseta-lista acc-resultados">
+            {lista.map((e) => (
+              <button key={e.id} className="caseta-item compacto" style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }} onClick={() => elegir(e)}>
+                <Avatar usuario={{ id: e.id, nombre: e.nombre, tiene_foto: e.tiene_foto }} tam={36} />
+                <span style={{ flex: 1, minWidth: 0 }}><b>{e.nombre}</b>
+                  {e.entrada_hoy && <span className="muted" style={{ fontSize: 12 }}> · hoy {e.entrada_hoy}–{e.salida_hoy}</span>}</span>
+                {tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {ultimo && <UltimoIngreso u={ultimo} onCerrar={() => setUltimo(null)}
         onCambiarAprobador={ultimo.retardo && ultimo.estado === 'tarde' ? () => setCambiar(ultimo.retardo) : null} onOpciones={ultimo.persona && ultimo.estado === 'no' ? () => { setPersona(ultimo.persona); setUltimo(null) } : null} />}
-      {lista.length > 0 && (
-        <div className="caseta-lista" style={{ marginTop: 6 }}>
-          {lista.map((e) => (
-            <button key={e.id} className="caseta-item compacto" style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }} onClick={() => elegir(e)}>
-              <Avatar usuario={{ id: e.id, nombre: e.nombre, tiene_foto: e.tiene_foto }} tam={36} />
-              <span style={{ flex: 1, minWidth: 0 }}><b>{e.nombre}</b>
-                {e.entrada_hoy && <span className="muted" style={{ fontSize: 12 }}> · hoy {e.entrada_hoy}–{e.salida_hoy}</span>}</span>
-              {tipo === 'entrada' ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
-            </button>
-          ))}
-        </div>
-      )}
       {error && <div className="alerta error" style={{ marginTop: 10 }}><XCircle size={16} /> {error}</div>}
       {cambiar && <CambiarAprobador retardo={cambiar} onCerrar={() => setCambiar(null)}
         onHecho={(r) => { setCambiar(null); setUltimo((u) => (u && u.retardo?.id === r.id ? { ...u, retardo: r,
@@ -375,7 +382,8 @@ function CambiarAprobador({ retardo, onCerrar, onHecho }) {
 
 /** Ingresos de hoy: verde a tiempo; naranja a destiempo (esperando a su jefe o con permiso de caseta); al autorizarse
  *  el retardo cambia a verde con una animación. */
-function IngresosHoy({ version, retardos, aprobados, onRetardo }) {
+/** Registros de hoy: ingresos (a tiempo, retardos, motivo general, denegados) y salidas en una sola lista. */
+function RegistrosHoy({ version, retardos, aprobados, onRetardo }) {
   const [movs, setMovs] = useState([])
   const [cambiar, setCambiar] = useState(null)
   const cargar = () => api('/caseta/movimientos', { query: { clase: 'persona' } }).then(setMovs).catch(() => {})
@@ -397,7 +405,14 @@ function IngresosHoy({ version, retardos, aprobados, onRetardo }) {
     })
   }
   for (const m of movs) {
-    if (m.tipo !== 'entrada' || !m.con_permiso || (m.permiso?.id && retardos.some((r) => r.id === m.permiso.id))) continue
+    if (m.tipo === 'salida' || !m.con_permiso) {   // salidas y registros sin permiso
+      if (m.tipo === 'entrada' && m.permiso?.id && retardos.some((r) => r.id === m.permiso.id)) continue
+      filas.push({ clave: `m${m.id}`, hora: m.hora, salida: m.tipo === 'salida',
+        persona: m.persona ? { id: m.persona.usuario_id, nombre: m.persona.nombre, tiene_foto: m.persona.tiene_foto } : null,
+        estado: !m.con_permiso ? 'no' : 'salida', texto: m.detalle || (m.tipo === 'salida' ? 'Salida' : 'Entrada') })
+      continue
+    }
+    if (m.permiso?.id && retardos.some((r) => r.id === m.permiso.id)) continue
     const porCaseta = /sin permiso autorizado por caseta/i.test(m.detalle || '')
     filas.push({ clave: `m${m.id}`, hora: m.hora, persona: m.persona ? { id: m.persona.usuario_id, nombre: m.persona.nombre, tiene_foto: m.persona.tiene_foto } : null,
       estado: m.motivo_general ? 'general' : porCaseta ? 'tarde' : 'ok', texto: m.motivo_general ? `Motivo general: ${m.motivo_general} · sin retardo` : m.detalle })
@@ -405,27 +420,28 @@ function IngresosHoy({ version, retardos, aprobados, onRetardo }) {
   filas.sort((a, b) => (b.hora || '').localeCompare(a.hora || ''))
   const cuenta = (e) => filas.filter((f) => f.estado === e).length
   return (
-    <div className="card" style={{ marginTop: 12 }}>
-      <div className="fila" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
-        <b>Ingresos de hoy</b>
+    <div className="card registros-hoy" style={{ marginTop: 12 }}>
+      <div className="fila registros-cab" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+        <b>Registros de hoy</b>
         <span className="ingreso-cuenta ok">{cuenta('ok')} a tiempo / autorizados</span>
         {cuenta('general') > 0 && <span className="ingreso-cuenta general">{cuenta('general')} por motivo general</span>}
         {cuenta('tarde') > 0 && <span className="ingreso-cuenta tarde">{cuenta('tarde')} a destiempo</span>}
-        {cuenta('no') > 0 && <span className="ingreso-cuenta no">{cuenta('no')} denegados</span>}
+        {cuenta('no') > 0 && <span className="ingreso-cuenta no">{cuenta('no')} sin permiso</span>}
+        {cuenta('salida') > 0 && <span className="ingreso-cuenta salida">{cuenta('salida')} salida{cuenta('salida') === 1 ? '' : 's'}</span>}
         <div className="espacio" />
         <button className="btn btn-sm" onClick={cargar}><Clock size={14} /> Actualizar</button>
       </div>
-      {!filas.length && <div className="muted" style={{ padding: 12, textAlign: 'center' }}>Todavía no hay ingresos registrados hoy.</div>}
-      <div className="caseta-lista">
+      {!filas.length && <div className="muted" style={{ padding: 12, textAlign: 'center' }}>Todavía no hay ingresos ni salidas registrados hoy.</div>}
+      <div className="caseta-lista registros-lista">
         {filas.map((f) => (
           <div key={f.clave} className={`caseta-item compacto ingreso-fila ${f.estado}${f.anim ? ' recien-aprobado' : ''}`}>
             <Avatar usuario={{ id: f.persona?.id, nombre: f.persona?.nombre || '?', tiene_foto: f.persona?.tiene_foto }} tam={32} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div><b>{f.hora}</b> · {f.persona?.nombre || 'Ingreso'}</div>
+              <div><b>{f.hora}</b> · {f.persona?.nombre || (f.salida ? 'Salida' : 'Ingreso')}</div>
               <div className="muted" style={{ fontSize: 12 }}>{f.texto}</div>
             </div>
             {f.retardo && <button className="btn btn-sm" title="Pedir a otro aprobador" onClick={() => setCambiar(f.retardo)}><UserCog size={14} /> Aprobador</button>}
-            {f.estado === 'ok' ? <CheckCircle2 size={18} /> : f.estado === 'general' ? <CloudRain size={18} /> : f.estado === 'tarde' ? <Hourglass size={18} /> : <XCircle size={18} />}
+            {f.estado === 'ok' ? <CheckCircle2 size={18} /> : f.estado === 'salida' ? <ArrowUpRight size={18} /> : f.estado === 'general' ? <CloudRain size={18} /> : f.estado === 'tarde' ? <Hourglass size={18} /> : <XCircle size={18} />}
           </div>
         ))}
       </div>
@@ -614,7 +630,7 @@ function Visitas({ modo, lista, onCambio }) {
   useEffect(() => { setAviso('') }, [modo])
   const listo = (t) => { setNueva(false); setGrupo(null); setAviso(t); onCambio() }
   return (
-    <div className="card" style={{ marginTop: 12 }}>
+    <div className="card visitas-card" style={{ marginTop: 12 }}>
       <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
         <h3 className="fila" style={{ gap: 8, margin: 0 }}><Building2 size={18} /> Proveedores y visitas</h3>
         <div className="espacio" />
@@ -647,8 +663,7 @@ export default function CasetaAccesos({ qr, onSolicitar, onSalidaTarde, retardos
     <>
       <Empleados tipo={modo} onTipo={setModo} qr={qr} onCambio={cambio} onSolicitar={onSolicitar} onSalidaTarde={onSalidaTarde} onRetardo={onRetardo} />
       <div className="accesos-desplazable">
-        {modo === 'entrada' && <IngresosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />}
-        <MovimientosHoy version={version} clase="persona" />
+        <RegistrosHoy version={version} retardos={retardos} aprobados={aprobados} onRetardo={onRetardo} />
         <Visitas modo={modo} lista={visitas} onCambio={cambio} />
       </div>
     </>
