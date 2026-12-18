@@ -57,8 +57,14 @@ export default function Empleados() {
   const [estado, setEstado] = useState({})  // qué está configurado de Microsoft (sin credenciales)
 
   const ultimo = useRef(0)  // solo se usa la respuesta de la última petición (las búsquedas pueden llegar en desorden)
+  // Saldo de vacaciones de la tabla: se pide aparte (tarda más) para que la lista aparezca enseguida
+  const [saldoTabla, setSaldoTabla] = useState(null)   // { id: { dias, horas, enH, porVencer, vence } } o null mientras carga
   const cargar = () => {
     const n = ++ultimo.current
+    setSaldoTabla(null)
+    api('/usuarios', { query: { ...filtros, saldo: true } }).then((l) => n === ultimo.current && setSaldoTabla(Object.fromEntries(
+      l.map((u) => [u.id, { dias: u.saldo_dias, horas: u.saldo_horas, enH: !!u.saldo_en_horas, detalle: u.saldo_detalle,
+        porVencer: u.saldo_en_horas ? u.horas_por_vencer : u.dias_por_vencer, vence: u.fecha_por_vencer }])))).catch(() => {})
     return api('/usuarios', { query: { ...filtros, saldo: false } }).then((l) => n === ultimo.current && setLista(l))
       .catch((e) => n === ultimo.current && avisar(e.message, { tipo: 'error' }))
   }
@@ -106,6 +112,7 @@ export default function Empleados() {
     tipo: (u) => u.tipo_usuario_nombre || ROLES[u.rol] || '',
     jefe: (u) => u.jefe_nombre || u.jefes_grupo_nombres?.join(', ') || '',
     antiguedad: (u) => u.fecha_ingreso || '9999',  // la fecha más antigua es la de más antigüedad
+    saldo: (u) => saldoTabla?.[u.id]?.dias ?? -1,
     estado: ESTADO_ORDEN,
   }
   const ordenada = orden.k ? [...lista].sort((a, b) => {
@@ -190,6 +197,7 @@ export default function Empleados() {
                 <Th k="tipo" className="emp-opc">Tipo</Th>
                 <Th k="jefe">Jefe directo</Th>
                 <Th k="antiguedad" className="emp-opc">Antigüedad</Th>
+                <Th k="saldo" className="emp-opc">Saldo vacaciones</Th>
                 <Th k="estado">Estado</Th>
               </tr>
             </thead>
@@ -215,6 +223,7 @@ export default function Empleados() {
                   </td>
                   <td className="emp-jefe">{u.jefe_nombre || (u.jefes_grupo_nombres?.length ? u.jefes_grupo_nombres.join(', ') : <span className="muted">Sin jefe</span>)}</td>
                   <td className="emp-opc">{u.antiguedad_anios} año{u.antiguedad_anios === 1 ? '' : 's'}</td>
+                  <td className="emp-opc emp-col-saldo"><SaldoCelda s={saldoTabla?.[u.id]} cargando={!saldoTabla} activo={u.activo} /></td>
                   <td><Estado u={u} /></td>
                 </tr>
               ))}
@@ -261,6 +270,21 @@ function Estado({ u }) {
 }
 
 // Saldo en días de la jornada; si sobra una fracción, en días y horas. Con la política de horas activa, en horas
+/** Saldo de vacaciones en la tabla: lo disponible de los periodos vigentes y, si hay, lo que está por vencer. */
+function SaldoCelda({ s, cargando, activo }) {
+  if (cargando) return <span className="muted">…</span>
+  if (!s) return <span className="muted">—</span>
+  const valor = s.enH ? s.horas : s.dias
+  return (
+    <div className="emp-saldo-cel" title={[s.detalle, !activo && 'Lo que le quedó a la fecha de su baja'].filter(Boolean).join(' · ') || undefined}>
+      <b className={valor > 0 ? '' : 'cero'}>{cantSaldo(s.enH, s.horas, s.dias)}</b>
+      {activo && s.porVencer > 0 && (
+        <small className="emp-por-vencer"><TriangleAlert size={11} /> {cantSaldo(s.enH, s.porVencer, s.porVencer, true)} vence {fmtFecha(s.vence, false)}</small>
+      )}
+    </div>
+  )
+}
+
 function enDias(horas, hd, enH = false) {
   if (enH) return `${num(horas)} h`
   if (!hd) return num(horas)

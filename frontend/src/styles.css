@@ -4082,3 +4082,9 @@ html.pantalla-fija .app-caseta-contenido > .pendientes-ingreso { display: none; 
 .ep-resumen button.activo { color: #fff; }
 .ep-resumen { grid-template-columns: .75fr 1.2fr 1.1fr; }
 .ep-resumen button span svg { display: none; }
+/* Empleados: columna de saldo de vacaciones */
+.emp-col-saldo { white-space: nowrap; }
+.emp-saldo-cel { display: flex; flex-direction: column; line-height: 1.25; }
+.emp-saldo-cel b { font-weight: 600; }
+.emp-saldo-cel b.cero { color: var(--muted); font-weight: 500; }
+.emp-por-vencer { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #b54708; }
