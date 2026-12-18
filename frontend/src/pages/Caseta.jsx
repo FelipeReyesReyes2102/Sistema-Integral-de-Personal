@@ -22,7 +22,12 @@ const minutos = (a, b) => {
 }
 
 /** Qué debe esperar caseta de cada permiso por horas. */
-function Movimiento({ p }) {
+function Movimiento({ p, corto = false }) {
+  if (corto) {
+    if (p.tipo === 'llegada_tarde') return <><AlarmClock size={14} /> Entra <b>{p.hora_fin}</b> <span className="muted">· su entrada {p.hora_inicio}</span></>
+    if (p.tipo === 'salida_temprana') return <><DoorOpen size={14} /> Sale <b>{p.hora_inicio}</b> <span className="muted">· no regresa</span></>
+    if (p.tipo === 'salida_intermedia') return <><Footprints size={14} /> Sale <b>{p.hora_inicio}</b> · regresa <b>{p.hora_fin}</b></>
+  }
   if (p.tipo === 'llegada_tarde') return <><AlarmClock size={14} /> Entra a las <b>{p.hora_fin}</b> <span className="muted">(su entrada es {p.hora_inicio})</span></>
   if (p.tipo === 'salida_temprana') return <><DoorOpen size={14} /> Sale a las <b>{p.hora_inicio}</b> y ya no regresa</>
   if (p.tipo === 'salida_intermedia') return <><Footprints size={14} /> Sale a las <b>{p.hora_inicio}</b> y regresa a las <b>{p.hora_fin}</b></>
@@ -248,6 +253,14 @@ function UsoPermiso({ p, ocupado, onUsar }) {
 
 function PermisosHoy({ onSolicitar, onSalidaTarde, pendientesIds = [] }) {
   const [datos, setDatos] = useState(null)
+  // App de caseta: el recuadro ocupa el resto de la pantalla y solo su lista se desplaza
+  useEffect(() => {
+    if (!MODO_CASETA) return undefined
+    const h = document.documentElement
+    h.classList.add('pantalla-permisos')
+    window.scrollTo(0, 0)
+    return () => h.classList.remove('pantalla-permisos')
+  }, [])
   const [buscar, setBuscar] = useState('')
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
@@ -299,20 +312,21 @@ function PermisosHoy({ onSolicitar, onSalidaTarde, pendientesIds = [] }) {
   const dias = enBusqueda || MODO_CASETA ? [] : datos?.por_dias || []
 
   return (
-    <div className="card">
-      <div className="fila" style={{ marginBottom: 12 }}>
-        <div>
+    <div className="card permisos-hoy">
+      <div className="fila permisos-cab" style={{ marginBottom: 12 }}>
+        <div className="permisos-titulo">
           <b style={{ fontSize: 16 }}>Permisos validados · {datos ? fmtFecha(datos.fecha) : '…'}</b>
           <div className="muted" style={{ fontSize: 12 }}>Hora local {datos?.hora_local || '—'} · se actualiza cada minuto</div>
         </div>
         <div className="espacio" />
-        <div className="bp-input" style={{ width: 260 }}>
+        <div className="bp-input permisos-buscar" style={{ width: 260 }}>
           <Search size={16} />
-          <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar a cualquier persona (nombre o nómina)" />
+          <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar persona (nombre o nómina)" />
           {buscar && <button type="button" className="icon-btn plain" title="Limpiar" onClick={() => setBuscar('')}><X size={14} /></button>}
         </div>
-        <button className="btn btn-sm" onClick={cargar}><RefreshCw size={14} /> Actualizar</button>
+        <button className="btn btn-sm permisos-actualizar" onClick={cargar} title="Actualizar"><RefreshCw size={14} /> <span>Actualizar</span></button>
       </div>
+      <div className="permisos-cuerpo">
       {error && <div className="alerta error">{error}</div>}
       {ultimo && (
         <div className={`alerta ${ultimo.aviso ? 'warn' : 'ok'} fila`} role="status">
@@ -368,19 +382,14 @@ function PermisosHoy({ onSolicitar, onSalidaTarde, pendientesIds = [] }) {
       )}
       <div className="caseta-lista">
         {horas.map((p) => (
-          <div key={p.id} className="caseta-item" style={{ borderLeftColor: CATEGORIAS[p.categoria]?.color || '#888' }}>
-            <Avatar usuario={{ id: p.usuario_id, nombre: p.nombre, tiene_foto: p.tiene_foto }} tam={40} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="caseta-nombre">{p.nombre}</div>
-              {datosEmp(noEmp(p.numero_empleado), p.departamento, p.turno) && <div className="muted" style={{ fontSize: 12 }}>{datosEmp(noEmp(p.numero_empleado), p.departamento, p.turno)}</div>}
-              <div className="caseta-mov"><Movimiento p={p} /></div>
+          <div key={p.id} className="caseta-item compacto permiso-hoy-item" style={{ borderLeftColor: CATEGORIAS[p.categoria]?.color || '#888' }}>
+            <Avatar usuario={{ id: p.usuario_id, nombre: p.nombre, tiene_foto: p.tiene_foto }} tam={34} />
+            <div className="ph-texto">
+              <div className="ph-linea"><span className="caseta-nombre">{p.nombre}</span><span className="pill validado">{p.tipo_nombre}</span></div>
+              <div className="caseta-mov"><Movimiento p={p} corto /></div>
+              <div className="muted ph-meta">{datosEmp(noEmp(p.numero_empleado), `Autorizó: ${p.autorizo || '—'}`, p.registrado_por && 'retardo de caseta')}</div>
             </div>
-            <div style={{ textAlign: 'right' }}>
-              <span className="pill validado">{p.tipo_nombre}</span>
-              <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>Autorizó: {p.autorizo || '—'}</div>
-              {p.registrado_por && <div className="muted" style={{ fontSize: 11 }}>Retardo de caseta</div>}
-              {p.uso && datos && !datos.qr_activo && <UsoPermiso p={p} ocupado={ocupado} onUsar={usar} />}
-            </div>
+            {p.uso && datos && !datos.qr_activo && <UsoPermiso p={p} ocupado={ocupado} onUsar={usar} />}
           </div>
         ))}
       </div>
@@ -400,6 +409,7 @@ function PermisosHoy({ onSolicitar, onSalidaTarde, pendientesIds = [] }) {
           </div>
         </>
       )}
+      </div>
     </div>
   )
 }

@@ -3981,3 +3981,30 @@ html.pantalla-fija .accesos-desplazable > .visitas-card { flex: 0 1 auto; max-he
 html.pantalla-fija .accesos-empleados { overflow: visible; max-height: none; }
 .ingreso-fila.tocable { cursor: pointer; }
 .ingreso-fila.tocable:active { filter: brightness(.96); }
+/* Caseta · Permisos de hoy: registro compacto */
+.caseta-item.permiso-hoy-item { flex-wrap: nowrap; gap: 10px; }
+.caseta-item.permiso-hoy-item > .ph-texto { flex: 1; min-width: 0; width: auto; text-align: left; }
+.ph-linea { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ph-linea .caseta-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-linea .pill { flex: none; font-size: 11px; padding: 1px 7px; }
+.permiso-hoy-item .caseta-mov { margin-top: 1px; font-size: 13px; gap: 4px; flex-wrap: wrap; }
+.ph-meta { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.permiso-hoy-item > .uso-permiso { flex: none; width: auto !important; text-align: right !important; }
+@media (max-width: 640px) {
+  .permisos-cab { flex-wrap: wrap; gap: 8px; margin-bottom: 8px !important; }
+  .permisos-cab .permisos-titulo { width: 100%; }
+  .permisos-cab .espacio { display: none; }
+  .permisos-cab .permisos-buscar { flex: 1; width: auto !important; min-width: 0; }
+  .permisos-cab .permisos-actualizar span { display: none; }
+}
+/* App de caseta: el recuadro de permisos llena la pantalla; solo la lista se desplaza */
+html.pantalla-permisos, html.pantalla-permisos body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.pantalla-permisos .app-caseta { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+html.pantalla-permisos .app-caseta-contenido { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding-top: 8px; padding-bottom: 8px; }
+html.pantalla-permisos .app-caseta-contenido > * { flex: none; }
+html.pantalla-permisos .app-caseta-contenido > .pendientes-ingreso { max-height: 30dvh; overflow-y: auto; }
+html.pantalla-permisos .app-caseta-contenido > .permisos-hoy { flex: 1 1 auto; min-height: 140px; display: flex; flex-direction: column; overflow: hidden; margin-bottom: 0; }
+html.pantalla-permisos .permisos-hoy .permisos-cab { flex: none; }
+html.pantalla-permisos .permisos-hoy .permisos-cuerpo { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+html.pantalla-permisos .app-caseta-pie { display: none; }
+html.pantalla-permisos .pestanas { margin-bottom: 8px; }
