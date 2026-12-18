@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Building2, Camera, CameraOff, CheckCircle2, Clock, CloudRain, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserCog, UserPlus, X, XCircle } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CameraOff, CheckCircle2, Clock, CloudRain, Hourglass, LogOut, PenLine, Plus, Search, Send, Undo2, UserCog, UserPlus, X, XCircle } from 'lucide-react'
 import { api } from '../api'
 import { MODO_CASETA } from '../appCaseta'
 import { useAuth } from '../auth'
@@ -28,29 +28,32 @@ const guardarGeneral = (motivo) => {
   try { motivo ? localStorage.setItem(CLAVE_GENERAL, JSON.stringify({ dia: hoyLocal(), motivo })) : localStorage.removeItem(CLAVE_GENERAL) } catch { /* sin almacenamiento */ }
 }
 
-/** Motivo de la llegada tarde general (la casilla está junto al escáner): lista de motivos u «Otro», escrito. */
-function MotivoGeneral({ valor, onCambio }) {
-  const [eleccion, setEleccion] = useState(valor && !MOTIVOS_GENERALES.includes(valor) ? 'otro' : valor || MOTIVOS_GENERALES[0])
+/** Ventana flotante para elegir el motivo general de la llegada tarde: lista de motivos u «Otro», escrito. */
+function MotivoGeneralModal({ valor, onAceptar, onCancelar }) {
+  const [eleccion, setEleccion] = useState(valor && !MOTIVOS_GENERALES.includes(valor) ? 'otro' : valor || '')
   const [otro, setOtro] = useState(valor && !MOTIVOS_GENERALES.includes(valor) ? valor : '')
-  const aplicar = (m) => onCambio(m.trim().length >= 3 ? m.trim() : '')
+  const motivo = eleccion === 'otro' ? otro.trim() : eleccion
+  const valido = motivo.length >= 3
   return (
-    <div className={`motivo-general${valor ? ' activo' : ''}`}>
-      <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <select value={eleccion} onChange={(e) => { setEleccion(e.target.value); if (e.target.value !== 'otro') aplicar(e.target.value); else onCambio('') }}
-          aria-label="Motivo general de la llegada tarde">
-          {MOTIVOS_GENERALES.map((m) => <option key={m} value={m}>{m}</option>)}
-          <option value="otro">Otro…</option>
-        </select>
-        {eleccion === 'otro' && (
-          <input placeholder="¿Qué pasó?" maxLength={200} value={otro} onChange={(e) => setOtro(e.target.value)}
-            onBlur={() => aplicar(otro)} onKeyDown={(e) => { if (e.key === 'Enter') aplicar(otro) }} />
-        )}
+    <Modal titulo="Llegada tarde por motivo general" onClose={onCancelar} clase="modal-motivo-general" pie={<>
+      <button type="button" className="btn" onClick={onCancelar}>Cancelar</button>
+      <button type="button" className="btn btn-primary" disabled={!valido} onClick={() => onAceptar(motivo)}>Activar</button>
+    </>}>
+      <p className="mgm-ayuda">Mientras esté activo, quien llegue tarde entra <b>sin retardo y sin solicitud</b> al jefe. Solo aplica hoy
+        en este equipo.</p>
+      <div className="mg-opciones" role="radiogroup" aria-label="Motivo general">
+        {[...MOTIVOS_GENERALES, 'otro'].map((m) => (
+          <label key={m} className={`mg-opcion${eleccion === m ? ' activo' : ''}`}>
+            <input type="radio" name="motivo-general" checked={eleccion === m} onChange={() => setEleccion(m)} />
+            {m === 'otro' ? 'Otro…' : m}
+          </label>
+        ))}
       </div>
-      <div className="mg-ayuda" style={{ fontSize: 12, marginTop: 6 }}>
-        {valor ? <>Activo hoy: <b>{valor}</b>. Quien llegue tarde entra <b>sin retardo y sin solicitud</b> al jefe. Desmárcalo cuando se normalice.</>
-          : 'Escribe el motivo para activarlo.'}
-      </div>
-    </div>
+      {eleccion === 'otro' && (
+        <input className="mg-otro" autoFocus placeholder="¿Qué pasó?" maxLength={200} value={otro} onChange={(e) => setOtro(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && valido) onAceptar(motivo) }} />
+      )}
+    </Modal>
   )
 }
 const TIPOS = { proveedor: 'Proveedor', visita: 'Visita' }
@@ -159,7 +162,7 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
   const [cambiar, setCambiar] = useState(null)   // retardo al que se le cambia el aprobador
   const [general, setGeneralEstado] = useState(leerGeneral)   // motivo general de llegada tarde activo hoy
   const setGeneral = (m) => { guardarGeneral(m); setGeneralEstado(m) }
-  const [conGeneral, setConGeneral] = useState(() => !!leerGeneral())   // casilla de motivo general marcada
+  const [eligeGeneral, setEligeGeneral] = useState(false)   // ventana para elegir el motivo general
   const enCurso = useRef(false)
   useEffect(() => { setPersona(null); setError(''); setUltimo(null) }, [tipo])
   const alternarFijo = () => setFijo((v) => { guardarFijo(!v); return !v })
@@ -244,7 +247,7 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
   return (
     <div className="card accesos-empleados">
       <div className={`acc-fila${qr && fijo ? ' con-escaner' : ''}`}>
-        {qr && (fijo ? <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona} /> : (
+        {qr && (fijo ? <EscanerFijo onCodigo={leido} pausado={ocupado || !!persona || eligeGeneral} onToque={alternarFijo} /> : (
           <button type="button" className="escaner-fijo apagado" onClick={alternarFijo} title="Activar el escáner">
             <CameraOff size={28} /><span>Escáner desactivado</span><small>Toca para activarlo</small>
           </button>
@@ -258,21 +261,21 @@ function Empleados({ tipo, onTipo, qr, onCambio, onSolicitar, onSalidaTarde, onR
           </div>
           {tipo === 'entrada' && (
             <label className={`acc-check${general ? ' general' : ''}`} title="Quien llegue tarde entra sin retardo y sin solicitud al jefe (solo hoy)">
-              <input type="checkbox" checked={conGeneral}
-                onChange={(e) => { setConGeneral(e.target.checked); setGeneral(e.target.checked ? general || MOTIVOS_GENERALES[0] : '') }} />
+              <input type="checkbox" checked={!!general}
+                onChange={(e) => { if (e.target.checked) setEligeGeneral(true); else setGeneral('') }} />
               <CloudRain size={16} />
-              <span><b>Llegada tarde por motivo general</b>{general && <small>{general}</small>}</span>
+              <span><b className="txt-largo">Llegada tarde por motivo general</b><b className="txt-corto">Motivo general</b></span>
             </label>
           )}
-          {qr && (
-            <button type="button" className={`btn btn-sm ojo-escaner${fijo ? ' activo' : ''}`} onClick={alternarFijo} aria-pressed={fijo}
-              title={fijo ? 'Apagar la cámara del escáner' : 'Encender la cámara del escáner'}>
-              {fijo ? <CameraOff size={16} /> : <Camera size={16} />} {fijo ? 'Desactivar escáner' : 'Activar escáner'}
+          {tipo === 'entrada' && general && (
+            <button type="button" className="acc-motivo" onClick={() => setEligeGeneral(true)} title={`${general} · toca para cambiarlo`}>
+              <b>{general}</b>
             </button>
           )}
         </div>
       </div>
-      {tipo === 'entrada' && conGeneral && <MotivoGeneral valor={general} onCambio={setGeneral} />}
+      {eligeGeneral && <MotivoGeneralModal valor={general}
+        onAceptar={(m) => { setGeneral(m); setEligeGeneral(false) }} onCancelar={() => setEligeGeneral(false)} />}
       <form className="acc-manual" onSubmit={(e) => {
         e.preventDefault()
         if (esNomina) { leido(q.trim()); setQ('') } else if (lista.length === 1) elegir(lista[0])

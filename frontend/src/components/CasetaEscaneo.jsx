@@ -52,7 +52,7 @@ function LectorWeb({ formato, onLeido, onCerrar }) {
  * Usa BarcodeDetector si el navegador lo trae y, si no (WebView de la app de Android), jsQR sobre el centro del cuadro.
  * Un mismo código no se repite mientras siga frente a la cámara (5 s desde la última vez que se vio).
  */
-export function EscanerFijo({ onCodigo, pausado = false }) {
+export function EscanerFijo({ onCodigo, pausado = false, onToque = null }) {
   const video = useRef(null)
   const lienzo = useRef(null)
   const cb = useRef(onCodigo)
@@ -120,11 +120,14 @@ export function EscanerFijo({ onCodigo, pausado = false }) {
     return () => { activo = false; clearTimeout(timer); stream?.getTracks().forEach((t) => t.stop()) }
   }, [])
   return (
-    <div className={`escaner-fijo${pausado ? ' pausado' : ''}`}>
+    <div className={`escaner-fijo${pausado ? ' pausado' : ''}${onToque ? ' tocable' : ''}`}
+      {...(onToque ? { role: 'button', tabIndex: 0, title: 'Toca para desactivar el escáner', onClick: onToque,
+        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToque() } } } : {})}>
       <video ref={video} playsInline muted />
       <canvas ref={lienzo} hidden />
       <div className="escaner-marco"><span className="escaner-linea" /></div>
       {error && <div className="escaner-error">{error}</div>}
+      {onToque && !error && <span className="escaner-toque">Toca para desactivar</span>}
     </div>
   )
 }
