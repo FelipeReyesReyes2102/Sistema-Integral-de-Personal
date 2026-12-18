@@ -3979,3 +3979,5 @@ html.pantalla-fija .registros-hoy .registros-cab { flex: none; }
 html.pantalla-fija .registros-hoy .registros-lista { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 html.pantalla-fija .accesos-desplazable > .visitas-card { flex: 0 1 auto; max-height: 38%; overflow-y: auto; overscroll-behavior: contain; }
 html.pantalla-fija .accesos-empleados { overflow: visible; max-height: none; }
+.ingreso-fila.tocable { cursor: pointer; }
+.ingreso-fila.tocable:active { filter: brightness(.96); }

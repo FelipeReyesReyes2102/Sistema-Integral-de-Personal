@@ -347,7 +347,8 @@ function CambiarAprobador({ retardo, onCerrar, onHecho }) {
     api('/caseta/aprobadores', { query: { usuario_id: retardo.usuario_id } }).then(setLista).catch((e) => setError(e.message))
   }, [retardo.usuario_id])
   const norm = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  const visibles = (lista || []).filter((a) => norm(`${a.nombre} ${a.puesto || ''} ${a.etiqueta}`).includes(norm(q.trim())))
+  const buscando = q.trim().length >= 2   // no se muestra la lista de jefes: solo quien coincide con lo escrito
+  const visibles = buscando ? (lista || []).filter((a) => norm(`${a.nombre} ${a.puesto || ''} ${a.etiqueta}`).includes(norm(q.trim()))) : []
   async function elegir(a) {
     setOcupado(true); setError('')
     try {
@@ -360,7 +361,9 @@ function CambiarAprobador({ retardo, onCerrar, onHecho }) {
         Ingreso de <b>{retardo.nombre}</b>. Ahora lo autoriza <b>{retardo.aprobador_nombre || 'GH'}</b>. Elige a otra persona si no está;
         se le avisa por correo y Teams, y la solicitud anterior deja de servir.
       </p>
-      <input placeholder="Buscar jefe o GH" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '100%', marginBottom: 8 }} />
+      <div className="bp-input" style={{ marginBottom: 8 }}><Search size={16} />
+        <input autoFocus placeholder="Escribe el nombre de quien autoriza o «GH»" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
       {error && <div className="alerta error" style={{ marginBottom: 8 }}>{error}</div>}
       {!lista && !error && <div className="muted">Cargando…</div>}
       <div className="caseta-lista aprobadores-lista">
@@ -374,7 +377,8 @@ function CambiarAprobador({ retardo, onCerrar, onHecho }) {
             </div>
           </button>
         ))}
-        {lista && !visibles.length && <div className="muted" style={{ padding: 8 }}>Nadie coincide con la búsqueda.</div>}
+        {lista && !buscando && <div className="muted" style={{ padding: 8 }}>Escribe al menos 2 letras para buscar.</div>}
+        {lista && buscando && !visibles.length && <div className="muted" style={{ padding: 8 }}>Nadie coincide con la búsqueda.</div>}
       </div>
     </Modal>
   )
@@ -401,7 +405,7 @@ function RegistrosHoy({ version, retardos, aprobados, onRetardo }) {
       retardo: r.estado === 'solicitado' ? r : null,
       texto: r.estado === 'validado' ? `Retardo autorizado por ${r.autorizo || 'su jefe'} (entrada ${r.hora_inicio})${m ? ` · ingresó ${m.hora}` : ''}`
         : r.estado === 'rechazado' ? `Acceso denegado por ${r.autorizo || 'su jefe'}${r.motivo_rechazo ? `: ${r.motivo_rechazo}` : ''}`
-          : `Llegó tarde (entrada ${r.hora_inicio}) · esperando a ${quien || 'su jefe'}`,
+          : `Llegó tarde (entrada ${r.hora_inicio}) · esperando a ${quien || 'su jefe'} · toca para cambiar quién autoriza`,
     })
   }
   for (const m of movs) {
@@ -434,13 +438,14 @@ function RegistrosHoy({ version, retardos, aprobados, onRetardo }) {
       {!filas.length && <div className="muted" style={{ padding: 12, textAlign: 'center' }}>Todavía no hay ingresos ni salidas registrados hoy.</div>}
       <div className="caseta-lista registros-lista">
         {filas.map((f) => (
-          <div key={f.clave} className={`caseta-item compacto ingreso-fila ${f.estado}${f.anim ? ' recien-aprobado' : ''}`}>
+          <div key={f.clave} className={`caseta-item compacto ingreso-fila ${f.estado}${f.anim ? ' recien-aprobado' : ''}${f.retardo ? ' tocable' : ''}`}
+            {...(f.retardo ? { role: 'button', tabIndex: 0, title: 'Toca para elegir quién autoriza el ingreso', onClick: () => setCambiar(f.retardo),
+              onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCambiar(f.retardo) } } } : {})}>
             <Avatar usuario={{ id: f.persona?.id, nombre: f.persona?.nombre || '?', tiene_foto: f.persona?.tiene_foto }} tam={32} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div><b>{f.hora}</b> · {f.persona?.nombre || (f.salida ? 'Salida' : 'Ingreso')}</div>
               <div className="muted" style={{ fontSize: 12 }}>{f.texto}</div>
             </div>
-            {f.retardo && <button className="btn btn-sm" title="Pedir a otro aprobador" onClick={() => setCambiar(f.retardo)}><UserCog size={14} /> Aprobador</button>}
             {f.estado === 'ok' ? <CheckCircle2 size={18} /> : f.estado === 'salida' ? <ArrowUpRight size={18} /> : f.estado === 'general' ? <CloudRain size={18} /> : f.estado === 'tarde' ? <Hourglass size={18} /> : <XCircle size={18} />}
           </div>
         ))}
