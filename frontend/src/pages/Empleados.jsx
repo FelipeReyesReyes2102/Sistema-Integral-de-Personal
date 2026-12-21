@@ -541,6 +541,7 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
   }, [])
   const [jefes, setJefes] = useState([])
   const [foto, setFoto] = useState(null)            // nueva foto (data URL) traída de Microsoft
+  const [fotoEditada, setFotoEditada] = useState(false)  // la cambió alguien aquí: también va a su perfil de Microsoft
   const [quitarFoto, setQuitarFoto] = useState(false)
   const [ms, setMs] = useState({ buscando: false, error: '', resultado: null })
   const [registrando, setRegistrando] = useState(false)
@@ -617,7 +618,7 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
         turno_id: f.turno_id || (f.rol !== 'planta' ? turnoOficina() : '') || '',
         microsoft_oid: r.oid,
       }))
-      if (r.foto) { setFoto(r.foto); setQuitarFoto(false) }
+      if (r.foto) { setFoto(r.foto); setFotoEditada(false); setQuitarFoto(false) }
     } catch (e) {
       setMs({ buscando: false, error: e.message, resultado: null })
     }
@@ -683,6 +684,7 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
       microsoft_oid: form.microsoft_oid || null,
       foto: foto || null,
       quitar_foto: quitarFoto,
+      foto_a_microsoft: !!foto && fotoEditada,
       // Vacío: sin cambios (en el alta, los días completos que le corresponden por antigüedad)
       dias_disponibles: form.dias_disponibles === '' || form.dias_disponibles == null ? null : Number(form.dias_disponibles),
     }
@@ -708,8 +710,8 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
       {/* Lo más importante primero: quién es y su trabajo */}
       <div className="ef-identidad">
         <FotoEmpleado src={fotoActual} nombre={form.nombre} deshabilitado={accesoProtegido}
-          onCambio={(dataUrl) => { setFoto(dataUrl); setQuitarFoto(false) }}
-          onQuitar={() => { setFoto(null); setQuitarFoto(true) }} />
+          onCambio={(dataUrl) => { setFoto(dataUrl); setFotoEditada(true); setQuitarFoto(false) }}
+          onQuitar={() => { setFoto(null); setFotoEditada(false); setQuitarFoto(true) }} />
         <div className="ef-identidad-campos">
           <div className="ef-identidad-arriba">
             <label className="campo ef-nombre">Nombre completo

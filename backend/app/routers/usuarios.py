@@ -284,6 +284,7 @@ def crear(data: UsuarioIn, request: Request, db: Session = Depends(get_db), admi
                 detalle=", ".join(f"{n}: {d:g} d" for n, d in reparto), request=request)
     auditar(db, "usuario_creado", usuario_id=u.id, actor_id=admin.id, detalle=f"{u.email or u.email_personal or u.numero_empleado} · {u.rol}", request=request)
     db.commit()
+    _foto_a_microsoft(db, u, data, admin)
     fotos.tras_cambio(u)
     out = usuario_out(u)
     if temporal:
@@ -410,6 +411,7 @@ def editar(usuario_id: int, data: UsuarioIn, request: Request, db: Session = Dep
     auditar(db, "usuario_editado", usuario_id=u.id, actor_id=admin.id,
             detalle=f"{u.email or u.email_personal or u.numero_empleado} · {u.rol}", request=request)
     _commit(db)
+    _foto_a_microsoft(db, u, data, admin)
     fotos.tras_cambio(u, quitada)
     _guardar_sedes_admin(db, admin, u, data.sedes_admin)
     db.refresh(u)
@@ -713,6 +715,13 @@ def _guardar_sedes_admin(db: Session, actor: Usuario, u: Usuario, sedes: list[in
     db.commit()
 
 
+def _foto_a_microsoft(db: Session, u: Usuario, data: UsuarioIn, actor: Usuario):
+    """Si la foto la cambió alguien en SIP-O (no es la que se trajo de Microsoft), también va a su perfil de Microsoft.
+    Se toman los bytes antes de que la foto se mueva a SharePoint."""
+    if data.foto and data.foto_a_microsoft and u.foto and u.foto_tipo:
+        fotos.enviar_a_microsoft(db, u, bytes(u.foto), u.foto_tipo, actor.id)
+
+
 def _aplicar_foto(u: Usuario, data: UsuarioIn):
     """La foto nueva se guarda primero en la base; tras guardar al empleado se sube a SharePoint (fotos.tras_cambio).
     Devuelve el archivo de SharePoint de la foto quitada, para enviarlo a la papelera después de guardar."""
@@ -726,7 +735,7 @@ def _aplicar_foto(u: Usuario, data: UsuarioIn):
 
 
 def _limpiar(data: UsuarioIn) -> dict:
-    valores = data.model_dump(exclude={"password", "foto", "quitar_foto", "dias_disponibles", "sedes_admin"})
+    valores = data.model_dump(exclude={"password", "foto", "quitar_foto", "foto_a_microsoft", "dias_disponibles", "sedes_admin"})
     corporativo = (valores.get("email") or "").strip().lower() or None
     personal = (valores.get("email_personal") or "").strip().lower() or None
     # El correo corporativo es opcional para cualquier tipo de usuario (p. ej. supervisores de planta lo tienen);

@@ -30,6 +30,7 @@ from .security import ahora
 
 log = logging.getLogger("sip.fotos")
 CLAVE = "FOTOS_SHAREPOINT"
+CLAVE_PERFIL = "FOTOS_A_MICROSOFT"  # "1": las fotos que se cambian en SIP-O también van al perfil de Microsoft
 CARPETA_DEFECTO = "Fotos SIP-O"
 SEGUNDO_PLANO = True  # las pruebas lo apagan para subir en el mismo hilo
 
@@ -409,3 +410,55 @@ def leer(db: Session, u: Usuario) -> bytes | None:
         return None
     _cache_poner(u.foto_ref, r.content)
     return r.content
+
+
+# ---------------- Foto de perfil en Microsoft ----------------
+def a_microsoft_activo(db: Session) -> bool:
+    fila = db.get(ConfiguracionApp, CLAVE_PERFIL)
+    return bool(fila and fila.valor == "1")
+
+
+def guardar_a_microsoft(db: Session, activo: bool, actor_id: int | None):
+    fila = db.get(ConfiguracionApp, CLAVE_PERFIL)
+    if fila is None:
+        fila = ConfiguracionApp(clave=CLAVE_PERFIL, cifrado=False)
+        db.add(fila)
+    fila.valor = "1" if activo else "0"
+    fila.actualizado, fila.actualizado_por_id = ahora(), actor_id
+    db.commit()
+
+
+def enviar_a_microsoft(db: Session, u: Usuario, contenido: bytes, tipo: str, actor_id: int | None):
+    """Tras guardar una foto que alguien cambió en SIP-O, la pone también como foto de perfil de Microsoft (sin hacer
+    esperar a quien guardó). Si no se puede, la foto se queda igual en SIP-O y el motivo va a la bitácora."""
+    if not a_microsoft_activo(db) or not settings.graph_configurado:
+        return
+    sujeto = u.microsoft_oid or u.email
+    if not sujeto:
+        return
+    args = (u.id, u.nombre, sujeto, contenido, tipo, actor_id)
+    if SEGUNDO_PLANO:
+        threading.Thread(target=_enviar_a_microsoft, args=args, daemon=True, name=f"foto-ms-{u.id}").start()
+    else:
+        _enviar_a_microsoft(*args)
+
+
+def _enviar_a_microsoft(uid: int, nombre: str, sujeto: str, contenido: bytes, tipo: str, actor_id: int | None):
+    from .database import SessionLocal
+    from .security import auditar
+    try:
+        error = microsoft.poner_foto(sujeto, contenido, tipo)
+    except Exception:  # noqa: BLE001 - nunca debe afectar al guardado del empleado
+        log.exception("Error al enviar a Microsoft la foto de %s", uid)
+        error = "Error inesperado al enviar la foto."
+    db = SessionLocal()
+    try:
+        if error:
+            log.warning("Foto de %s no enviada a Microsoft: %s", uid, error)
+            auditar(db, "foto_microsoft_error", usuario_id=uid, actor_id=actor_id, detalle=f"{nombre}: {error}")
+        else:
+            auditar(db, "foto_enviada_microsoft", usuario_id=uid, actor_id=actor_id,
+                    detalle=f"{nombre}: foto de perfil actualizada en Microsoft")
+        db.commit()
+    finally:
+        db.close()

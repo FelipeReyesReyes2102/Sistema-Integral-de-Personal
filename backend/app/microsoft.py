@@ -208,6 +208,50 @@ def foto(token: str, sujeto: str = "me") -> tuple[bytes, str] | None:
     return r.content, r.headers.get("content-type", "image/jpeg").split(";")[0]
 
 
+PERMISOS_FOTO_PERFIL = ("ProfilePhoto.ReadWrite.All", "User.ReadWrite.All")
+
+
+def puede_cambiar_fotos() -> bool | None:
+    """¿La aplicación tiene permiso para cambiar fotos de perfil? None si no se pudo consultar."""
+    try:
+        return any(p in roles_token(token_aplicacion()) for p in PERMISOS_FOTO_PERFIL)
+    except ErrorMicrosoft:
+        return None
+
+
+def poner_foto(sujeto: str, contenido: bytes, tipo: str) -> str | None:
+    """Pone la foto de perfil de una cuenta (Outlook, Teams…). `sujeto` = id o correo. Devuelve None si se cambió o
+    el motivo por el que no se pudo."""
+    if len(contenido) > 4 * 1024 * 1024:
+        return "La foto pesa más de 4 MB (límite de Microsoft)."
+    for intento in range(2):
+        try:
+            token = token_aplicacion()
+            with _cliente() as c:
+                r = c.put(f"{settings.microsoft_graph_url}/users/{quote(sujeto, safe='@.')}/photo/$value",
+                          content=contenido, headers={"Authorization": f"Bearer {token}", "Content-Type": tipo})
+        except ErrorMicrosoft as e:
+            return e.mensaje
+        except httpx.HTTPError as e:
+            return f"No se pudo contactar a Microsoft ({type(e).__name__})."
+        if r.status_code in (200, 204):
+            return None
+        if r.status_code in (401, 403) and not intento:
+            _token_app.update(valor=None, expira=0)  # el token en caché pudo ser anterior al permiso
+            continue
+        break
+    if r.status_code in (401, 403):
+        return ("Microsoft negó el cambio: la aplicación necesita el permiso de aplicación ProfilePhoto.ReadWrite.All "
+                "con consentimiento de administrador.")
+    if r.status_code == 404:
+        return "La cuenta no existe en Microsoft o no tiene buzón de correo."
+    try:
+        msj = str(r.json().get("error", {}).get("message", ""))[:200]
+    except ValueError:
+        msj = ""
+    return f"Microsoft respondió HTTP {r.status_code}." + (f" {msj}" if msj else "")
+
+
 def buscar_empleado(email: str) -> dict:
     """Datos del empleado en Entra ID para prellenar el alta."""
     token = token_aplicacion()

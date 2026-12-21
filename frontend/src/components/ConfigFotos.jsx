@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ExternalLink, Image, Link2, RefreshCw, Unplug, UploadCloud } from 'lucide-react'
+import { ExternalLink, Image, Link2, RefreshCw, Unplug, UploadCloud, UserRoundCog } from 'lucide-react'
 import { api } from '../api'
 import { confirmar } from './Dialogos'
 
@@ -11,10 +11,21 @@ export default function ConfigFotos() {
   const [error, setError] = useState('')
   const [aviso, setAviso] = useState('')
   const [ocupado, setOcupado] = useState('')
+  const [perfil, setPerfil] = useState(null)  // enviar a Microsoft las fotos que se cambian en SIP-O
 
   useEffect(() => {
     api('/fotos-sharepoint').then((r) => { setD(r); setUrl(r.url || '') }).catch((e) => setError(e.message))
+    api('/fotos-sharepoint/perfil-microsoft').then(setPerfil).catch(() => {})
   }, [])
+
+  async function activarPerfil(activo) {
+    setOcupado('perfil'); setError(''); setAviso('')
+    try {
+      const r = await api('/fotos-sharepoint/perfil-microsoft', { method: 'PUT', body: { activo } })
+      setPerfil(r)
+      setAviso(activo ? 'Las fotos que se cambien en SIP-O también se pondrán en el perfil de Microsoft.' : 'Ya no se envían las fotos a Microsoft.')
+    } catch (e) { setError(e.message) } finally { setOcupado('') }
+  }
 
   async function ejecutar(clave, fn, mensaje) {
     setOcupado(clave); setError(''); setAviso('')
@@ -125,6 +136,25 @@ export default function ConfigFotos() {
       <button className="btn" onClick={actualizarMicrosoft} disabled={!!ocupado}>
         <RefreshCw size={16} /> {ocupado === 'microsoft' ? 'Actualizando…' : 'Actualizar fotos desde Microsoft'}
       </button>
+      {perfil && (<>
+        <h4 className="fila" style={{ gap: 8, margin: '20px 0 4px' }}><UserRoundCog size={16} /> Foto de perfil en Microsoft (Outlook y Teams)</h4>
+        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+          Cuando alguien cambia o ajusta la foto de un empleado en SIP-O, también se pone como su foto de perfil de Microsoft.
+          Las fotos que SIP-O trae de Microsoft no se vuelven a enviar. Si Microsoft no la acepta, la foto se queda igual en
+          SIP-O y el motivo queda en la bitácora. Requiere el permiso de aplicación <b>ProfilePhoto.ReadWrite.All</b> con
+          consentimiento de administrador.
+        </p>
+        <label className="checkbox">
+          <input type="checkbox" checked={perfil.activo} disabled={!!ocupado || !perfil.graph} onChange={(e) => activarPerfil(e.target.checked)} />
+          Enviar al perfil de Microsoft las fotos que se cambien en SIP-O
+        </label>
+        <div className={`alerta ${perfil.permiso ? 'ok' : 'warn'}`} style={{ marginTop: 8, fontSize: 13 }}>
+          {!perfil.graph ? 'La consulta a Microsoft (Graph) está apagada en Conexión con Microsoft.'
+            : perfil.permiso ? 'Permiso ProfilePhoto.ReadWrite.All concedido.'
+              : perfil.permiso === false ? 'Falta conceder el permiso ProfilePhoto.ReadWrite.All en Microsoft Entra ID; mientras tanto Microsoft rechazará las fotos.'
+                : 'No se pudo consultar a Microsoft si el permiso está concedido.'}
+        </div>
+      </>)}
       {aviso && <div className="alerta ok" style={{ marginTop: 10 }}>{aviso}</div>}
       {error && <div className="alerta error" style={{ marginTop: 10 }}>{error}</div>}
     </div>

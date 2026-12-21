@@ -32,6 +32,29 @@ def obtener(db: Session = Depends(get_db), _=Depends(require_superadmin)):
     return _estado(db)
 
 
+def _estado_perfil(db: Session) -> dict:
+    from ..config import settings
+    from .. import microsoft
+    return {"activo": fotos.a_microsoft_activo(db), "graph": settings.graph_configurado,
+            "permiso": microsoft.puede_cambiar_fotos() if settings.graph_configurado else None}
+
+
+@router.get("/perfil-microsoft")
+def perfil_microsoft(db: Session = Depends(get_db), _=Depends(require_superadmin)):
+    """¿Las fotos que se cambian en SIP-O se envían al perfil de Microsoft? y ¿hay permiso para hacerlo?"""
+    return _estado_perfil(db)
+
+
+@router.put("/perfil-microsoft")
+def activar_perfil_microsoft(data: ActivoIn, request: Request, db: Session = Depends(get_db),
+                             admin: Usuario = Depends(require_superadmin)):
+    fotos.guardar_a_microsoft(db, data.activo, admin.id)
+    auditar(db, "fotos_perfil_microsoft", actor_id=admin.id, detalle="activado" if data.activo else "desactivado",
+            request=request)
+    db.commit()
+    return _estado_perfil(db)
+
+
 @router.put("/conectar")
 def conectar(data: ConectarIn, request: Request, db: Session = Depends(get_db),
              admin: Usuario = Depends(require_superadmin)):
