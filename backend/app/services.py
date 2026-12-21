@@ -624,3 +624,62 @@ def aplicar_rechazo_teams(reg, comentario: str | None) -> bool:
         return True
     reg.motivo_rechazo = "Rechazado desde Teams"
     return False
+
+
+
+def _vacaciones_en(db: Session, sede_id: int | None, fechas: set[date]):
+    """(solicitud, fecha, usuario) de las vacaciones por días activas de la sede que incluyen alguna de las fechas y en
+    las que esa fecha es laborable para la persona (su turno o rol)."""
+    if not fechas or sede_id is None:
+        return []
+    res = []
+    q = select(SolicitudVacaciones).join(Usuario, SolicitudVacaciones.usuario_id == Usuario.id).where(
+        Usuario.sede_id == sede_id, SolicitudVacaciones.estado.in_(ESTADOS_ACTIVOS),
+        SolicitudVacaciones.por_horas.is_(False),
+        SolicitudVacaciones.fecha_inicio <= max(fechas), SolicitudVacaciones.fecha_fin >= min(fechas))
+    for s in db.scalars(q):
+        ciclo = ciclo_de(s.usuario)
+        for f in fechas:
+            if s.fecha_inicio <= f <= s.fecha_fin and ciclo.es_laboral(f):
+                res.append((s, f))
+    return res
+
+
+def festivos_antes(db: Session, sede_id: int | None, fechas: set[date]) -> dict:
+    """Foto, antes de cambiar festivos, de si cada fecha era festivo para cada solicitud afectada."""
+    return {(s.id, f): f in festivos_de(db, s.usuario, f, f) for s, f in _vacaciones_en(db, sede_id, fechas)}
+
+
+def ajustar_vacaciones_por_festivos(db: Session, sede_id: int | None, fechas: set[date], antes: dict,
+                                    actor_id: int | None = None) -> list[str]:
+    """GH agregó, cambió o quitó festivos: las vacaciones por días que incluyen esas fechas dejan de descontar el día
+    que ahora es festivo (o vuelven a descontar el que dejó de serlo), para que el saldo de cada persona quede bien.
+    Las vacaciones por horas no se tocan. Devuelve una línea por solicitud ajustada (también va a la bitácora)."""
+    from .security import auditar
+    db.flush()
+    delta: dict[int, int] = {}
+    solicitudes = {}
+    for s, f in _vacaciones_en(db, sede_id, fechas):
+        ahora_es = f in festivos_de(db, s.usuario, f, f)
+        antes_era = antes.get((s.id, f), ahora_es)
+        if antes_era != ahora_es:
+            delta[s.id] = delta.get(s.id, 0) + (-1 if ahora_es else 1)
+            solicitudes[s.id] = s
+    cambios = []
+    for sid, d in delta.items():
+        s = solicitudes[sid]
+        if not d:
+            continue
+        # Se recalcula con los días que de verdad quedan y las horas de la jornada de la persona
+        dias = reglas.dias_laborales(s.fecha_inicio, s.fecha_fin, ciclo_de(s.usuario),
+                                     festivos_de(db, s.usuario, s.fecha_inicio, s.fecha_fin))
+        antes_dh, antes_h = s.dias_habiles, s.horas
+        s.dias_habiles = len(dias)
+        s.horas = float(len(dias) * jornada_de(s.usuario).horas_dia)
+        if (antes_dh, antes_h) == (s.dias_habiles, s.horas):
+            continue
+        linea = (f"{s.usuario.nombre} · solicitud {s.id} ({s.fecha_inicio:%d/%m/%Y}-{s.fecha_fin:%d/%m/%Y}): "
+                 f"{antes_dh} d / {antes_h:g} h → {s.dias_habiles} d / {s.horas:g} h")
+        cambios.append(linea)
+        auditar(db, "vacaciones_ajuste_festivo", usuario_id=s.usuario_id, actor_id=actor_id, detalle=linea)
+    return cambios

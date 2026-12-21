@@ -17,7 +17,7 @@ from ..schemas import (
 from ..security import auditar, get_current_user, require_permiso, require_superadmin
 from .. import departamentos as deptos
 from ..sedes import Alcance, alcance, sede_principal
-from ..services import puede_aprobar_a, reglas_de_sede
+from ..services import ajustar_vacaciones_por_festivos, festivos_antes, puede_aprobar_a, reglas_de_sede
 
 # Cada sección de Ajustes se protege con su función (Configuración → Tipos de usuario)
 require_turnos = require_permiso("configuracion.turnos")
@@ -563,29 +563,39 @@ def listar_festivos(anio: int | None = None, db: Session = Depends(get_db), alc:
 
 
 @router.post("/festivos", response_model=FestivoOut, status_code=201)
-def crear_festivo(data: FestivoIn, db: Session = Depends(get_db), _=Depends(require_festivos),
+def crear_festivo(data: FestivoIn, db: Session = Depends(get_db), actor: Usuario = Depends(require_festivos),
                   alc: Alcance = Depends(alcance)):
+    antes = festivos_antes(db, alc.defecto, {data.fecha})
     f = Festivo(**data.model_dump(), sede_id=alc.defecto)
     db.add(f)
+    # Quien ya tenía vacaciones ese día deja de gastarlo (se le regresa a su saldo)
+    ajustar_vacaciones_por_festivos(db, alc.defecto, {data.fecha}, antes, actor_id=getattr(actor, "id", None))
     db.commit()
     return f
 
 
 @router.put("/festivos/{festivo_id}", response_model=FestivoOut)
-def editar_festivo(festivo_id: int, data: FestivoIn, db: Session = Depends(get_db), _=Depends(require_festivos),
+def editar_festivo(festivo_id: int, data: FestivoIn, db: Session = Depends(get_db), actor: Usuario = Depends(require_festivos),
                    alc: Alcance = Depends(alcance)):
     f = _de_sede(db.get(Festivo, festivo_id), alc, "Festivo")
+    fechas = {f.fecha, data.fecha}
+    antes = festivos_antes(db, f.sede_id, fechas)
     for k, v in data.model_dump().items():
         setattr(f, k, v)
+    ajustar_vacaciones_por_festivos(db, f.sede_id, fechas, antes, actor_id=getattr(actor, "id", None))
     db.commit()
     return f
 
 
 @router.delete("/festivos/{festivo_id}", status_code=204)
-def borrar_festivo(festivo_id: int, db: Session = Depends(get_db), _=Depends(require_festivos),
+def borrar_festivo(festivo_id: int, db: Session = Depends(get_db), actor: Usuario = Depends(require_festivos),
                    alc: Alcance = Depends(alcance)):
     f = _de_sede(db.get(Festivo, festivo_id), alc, "Festivo")
+    sede_id, fechas = f.sede_id, {f.fecha}
+    antes = festivos_antes(db, sede_id, fechas)
     db.delete(f)
+    # Quien tenía vacaciones ese día vuelve a gastarlo (ya no es festivo)
+    ajustar_vacaciones_por_festivos(db, sede_id, fechas, antes, actor_id=getattr(actor, "id", None))
     db.commit()
 
 
