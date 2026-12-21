@@ -87,3 +87,17 @@ def test_foto_editada_va_al_perfil_de_microsoft(graph):
     graph["roles"] = ["User.Read.All"]
     microsoft._token_app.update(valor=None, expira=0)
     assert adm.get("/api/fotos-sharepoint/perfil-microsoft").json()["permiso"] is False
+
+
+def test_foto_nueva_se_ve_sin_esperar_la_cache(graph):
+    adm = super_login()
+    datos = {"numero_empleado": "FPM-2", "nombre": "Foto Cache Prueba", "rol": "oficina",
+             "email": "foto.cache@o-tek.com", "fecha_ingreso": "2022-01-10", "foto": DATA_URL}
+    uid = adm.post("/api/usuarios", json=datos).json()["id"]
+    r = adm.get(f"/api/usuarios/{uid}/foto")
+    assert r.status_code == 200 and "no-cache" in r.headers["cache-control"] and r.headers["etag"]
+    assert adm.get(f"/api/usuarios/{uid}/foto", headers={"If-None-Match": r.headers["etag"]}).status_code == 304
+    otra = b"\xff\xd8\xff\xe0" + b"otra-foto" * 40
+    adm.put(f"/api/usuarios/{uid}", json={**datos, "foto": "data:image/jpeg;base64," + base64.b64encode(otra).decode()})
+    r2 = adm.get(f"/api/usuarios/{uid}/foto", headers={"If-None-Match": r.headers["etag"]})
+    assert r2.status_code == 200 and r2.content == otra

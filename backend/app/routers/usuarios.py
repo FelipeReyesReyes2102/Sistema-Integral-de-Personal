@@ -1,3 +1,4 @@
+import hashlib
 import re
 import base64
 from datetime import date
@@ -226,14 +227,20 @@ def registrar_jefe(data: RegistrarJefeIn, request: Request, db: Session = Depend
 
 
 @router.get("/usuarios/{usuario_id}/foto")
-def foto(usuario_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def foto(usuario_id: int, request: Request, db: Session = Depends(get_db), _=Depends(get_current_user)):
     u = db.get(Usuario, usuario_id)
     if not u or u.foto_tipo is None:
         raise HTTPException(404, "Sin foto")
     contenido = fotos.leer(db, u)
     if not contenido:
         raise HTTPException(404, "Sin foto")
-    return Response(contenido, media_type=u.foto_tipo, headers={"Cache-Control": "private, max-age=86400"})
+    # El navegador la guarda, pero pregunta cada vez si cambió (ETag): así una foto nueva se ve de inmediato y,
+    # si no cambió, solo recibe un 304 sin la imagen
+    etag = '"' + hashlib.sha1(contenido).hexdigest()[:16] + '"'
+    cab = {"Cache-Control": "private, no-cache", "ETag": etag}
+    if etag in (request.headers.get("if-none-match") or ""):
+        return Response(status_code=304, headers=cab)
+    return Response(contenido, media_type=u.foto_tipo, headers=cab)
 
 
 @router.get("/usuarios/{usuario_id}", response_model=UsuarioOut)
