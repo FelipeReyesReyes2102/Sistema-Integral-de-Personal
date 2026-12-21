@@ -670,14 +670,13 @@ def ajustar_vacaciones_por_festivos(db: Session, sede_id: int | None, fechas: se
         s = solicitudes[sid]
         if not d:
             continue
-        # Se recalcula con los días que de verdad quedan y las horas de la jornada de la persona
-        dias = reglas.dias_laborales(s.fecha_inicio, s.fecha_fin, ciclo_de(s.usuario),
-                                     festivos_de(db, s.usuario, s.fecha_inicio, s.fecha_fin))
-        antes_dh, antes_h = s.dias_habiles, s.horas
-        s.dias_habiles = len(dias)
-        s.horas = float(len(dias) * jornada_de(s.usuario).horas_dia)
-        if (antes_dh, antes_h) == (s.dias_habiles, s.horas):
+        # Solo se repone (o se vuelve a cobrar) el día del festivo, a las horas de la jornada de la persona;
+        # el resto de la solicitud queda como estaba
+        if s.dias_habiles + d < 0:
             continue
+        antes_dh, antes_h = s.dias_habiles, s.horas
+        s.dias_habiles += d
+        s.horas = round(max(s.horas + d * jornada_de(s.usuario).horas_dia, 0.0), 2)
         linea = (f"{s.usuario.nombre} · solicitud {s.id} ({s.fecha_inicio:%d/%m/%Y}-{s.fecha_fin:%d/%m/%Y}): "
                  f"{antes_dh} d / {antes_h:g} h → {s.dias_habiles} d / {s.horas:g} h")
         cambios.append(linea)

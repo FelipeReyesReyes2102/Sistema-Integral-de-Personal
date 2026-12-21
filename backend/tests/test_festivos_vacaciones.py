@@ -24,7 +24,7 @@ def test_festivo_nuevo_regresa_el_dia_de_vacaciones():
         db.query(Festivo).filter(Festivo.fecha == dia_festivo).delete()
         periodo = sincronizar_periodos(db, ana)[-1]
         s = SolicitudVacaciones(usuario_id=ana.id, periodo_id=periodo.id, fecha_inicio=inicio, fecha_fin=fin,
-                                dias_habiles=len(dias), horas=len(dias) * 8.0, estado="validado")
+                                dias_habiles=len(dias), horas=len(dias) * 12.0, estado="validado")
         db.add(s)
         db.commit()
         sid, n = s.id, len(dias)
@@ -34,7 +34,7 @@ def test_festivo_nuevo_regresa_el_dia_de_vacaciones():
     fid = r.json()["id"]
     with SessionLocal() as db:
         s = db.get(SolicitudVacaciones, sid)
-        assert (s.dias_habiles, s.horas) == (n - 1, (n - 1) * 8.0)
+        assert (s.dias_habiles, s.horas) == (n - 1, n * 12.0 - 8.0)
 
     # Mover el festivo a un día fuera de las vacaciones: se vuelve a descontar
     fuera = fin + timedelta(days=30)
@@ -48,6 +48,6 @@ def test_festivo_nuevo_regresa_el_dia_de_vacaciones():
     assert gh.delete(f"/api/festivos/{fid}").status_code == 204
     with SessionLocal() as db:
         s = db.get(SolicitudVacaciones, sid)
-        assert (s.dias_habiles, s.horas) == (n, n * 8.0)
+        assert (s.dias_habiles, s.horas) == (n, n * 12.0)
         db.delete(s)
         db.commit()
