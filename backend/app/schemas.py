@@ -245,6 +245,7 @@ class UsuarioOut(UsuarioBase, ORM):
     antiguedad_anios: int = 0
     total_a_cargo: int = 0
     tiene_foto: bool = False
+    foto_v: str | None = None
     microsoft_vinculado: bool = False
     ultimo_acceso: datetime | None = None
     debe_cambiar_password: bool = False

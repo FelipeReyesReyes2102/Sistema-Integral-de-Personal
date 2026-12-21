@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowUp, ArrowUpDown, Briefcase, CalendarDays, ChevronRight, CircleCheck, Clock, Cloud, Copy, Download, FileSpreadsheet, Hourglass, IdCard, KeyRound, Layers, Network, Pencil, Plus, QrCode, RefreshCw, Scale, Search, ShieldCheck, SlidersHorizontal, TriangleAlert, UserCheck, UserPlus, UserRound, UserX, Users, X } from 'lucide-react'
 import { api, sedeActiva } from '../api'
-import Avatar from '../components/Avatar'
+import Avatar, { urlFoto } from '../components/Avatar'
 import FotoEmpleado from '../components/FotoEmpleado'
 import Modal from '../components/Modal'
 import ImportarEmpleados from '../components/ImportarEmpleados'
@@ -701,7 +701,7 @@ function FormEmpleado({ inicial, turnos: todosTurnos, grupos: todosGrupos, estad
   }
 
   const r = ms.resultado
-  const fotoActual = quitarFoto ? null : foto || (inicial.tiene_foto ? `/api/usuarios/${inicial.id}/foto` : null)
+  const fotoActual = quitarFoto ? null : foto || (inicial.tiene_foto ? urlFoto(inicial) : null)
 
   return (
     <Modal ancho titulo={inicial.id ? 'Editar empleado' : 'Nuevo empleado'} onClose={onClose}

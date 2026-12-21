@@ -10,7 +10,7 @@ const iniciales = (n) => (n || '?').split(' ').filter(Boolean).map((x) => x[0]).
 /** Tarjeta vertical tamaño credencial (CR80: 54 × 85.6 mm) con foto, datos y QR para caseta. */
 function tarjetaHtml(t, qr, op, origen) {
   const foto = t.tiene_foto
-    ? `<img class="foto" src="${origen}/api/usuarios/${t.id}/foto" alt="">`
+    ? `<img class="foto" src="${origen}/api/usuarios/${t.id}/foto?v=${t.foto_v || 2}" alt="">`
     : `<div class="foto sin">${esc(iniciales(t.nombre))}</div>`
   return `<div class="t">
     <div class="cab"><span class="logo"><img src="${origen}/logo-otek.png" alt="O-tek"></span></div>

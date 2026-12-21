@@ -442,6 +442,8 @@ def usuario_out(u: Usuario) -> UsuarioOut:
     out.grupo_nombre = u.grupo.nombre if u.grupo else None
     out.jefe_nombre = u.jefe.nombre if u.jefe else None
     out.tiene_foto = u.foto_tipo is not None
+    # Cambia al guardar la ficha: la dirección de la foto cambia y el navegador no muestra la anterior
+    out.foto_v = f"{u.actualizado:%y%m%d%H%M%S}" if u.foto_tipo and u.actualizado else None
     out.microsoft_vinculado = bool(u.microsoft_oid)
     out.bloqueado = bool(u.bloqueado_hasta and u.bloqueado_hasta > datetime.now(timezone.utc).replace(tzinfo=None))
     out.antiguedad_anios = reglas.anios_cumplidos(u.fecha_ingreso, date.today())
