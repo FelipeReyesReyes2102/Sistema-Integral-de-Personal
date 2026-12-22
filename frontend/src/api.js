@@ -61,10 +61,19 @@ export async function api(path, { method = 'GET', body, query, sede: sedeElegida
   if (method !== 'GET') headers['X-CSRF-Token'] = leerCookie('sip_csrf')
   const sede = sedeElegida || sedeActiva()
   if (sede) headers['X-Sede-Id'] = sede
-  const res = await fetch(url, {
-    method, headers, credentials: 'same-origin',
-    body: archivo ? body : body !== undefined ? JSON.stringify(body) : undefined,
-  })
+  let res
+  try {
+    res = await fetch(url, {
+      method, headers, credentials: 'same-origin',
+      body: archivo ? body : body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    // Sin respuesta del servidor (sin internet, VPN caída o la petición se perdió en el camino)
+    throw new Error(method === 'GET'
+      ? 'No se pudo conectar con SIP-O. Revisa tu conexión a internet o a la VPN e inténtalo de nuevo.'
+      : 'No se pudo conectar con SIP-O y no se confirmó el envío. Revisa tu conexión a internet o a la VPN; antes de '
+        + 'volver a enviarlo, actualiza la página y revisa si ya quedó registrado.')
+  }
   if (res.status === 401 && !SIN_REDIRECCION.includes(path)) {
     window.location.href = '/login?error=sesion_expirada'
     throw new Error('Tu sesión expiró')

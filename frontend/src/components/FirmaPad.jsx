@@ -4,7 +4,8 @@ import { Eraser } from 'lucide-react'
 const COLOR = '#13235b'
 const MIN = 0.9   // grosor mínimo (trazo rápido)
 const MAX = 3.0   // grosor máximo (trazo lento o con presión)
-const ESCALA_EXPORT = 3 // la imagen guardada se genera a 3× para que no se vea pixelada
+const ESCALA_EXPORT = 2 // la imagen guardada se genera a 2× para que no se vea pixelada al imprimirla
+const NIVELES_ALFA = 4  // bordes suavizados con pocos niveles: junto con el 2×, la imagen pesa ~65 % menos
 
 /** Grosor según la velocidad (y la presión del lápiz, si la hay), suavizado para que no "salte". */
 function grosor(prev, p) {
@@ -123,7 +124,7 @@ export default function FirmaPad({ onChange }) {
     if (total > 4) onChange(exportar())
   }
 
-  /** PNG recortado al área firmada, a 3× de resolución y con fondo transparente. */
+  /** PNG recortado al área firmada, a 2× de resolución y con fondo transparente. */
   function exportar() {
     const todos = trazos.current.flat()
     const margen = MAX * 2
@@ -137,6 +138,7 @@ export default function FirmaPad({ onChange }) {
     const ctx = c.getContext('2d')
     ctx.setTransform(ESCALA_EXPORT, 0, 0, ESCALA_EXPORT, -minX * ESCALA_EXPORT, -minY * ESCALA_EXPORT)
     trazos.current.forEach((t) => dibujarTrazo(ctx, t))
+    aligerar(ctx, c.width, c.height)
     return c.toDataURL('image/png')
   }
 
@@ -154,4 +156,20 @@ export default function FirmaPad({ onChange }) {
       <button type="button" className="firma-borrar" onClick={borrar} title="Borrar firma"><Eraser size={14} /> Borrar</button>
     </div>
   )
+}
+
+/** Toda la tinta de un solo color y la transparencia de los bordes en pocos niveles: el PNG comprime mucho mejor
+ *  (junto con el 2×, una firma pesa alrededor de un tercio) y así se envía sin problemas aunque la conexión o la VPN sean lentas. */
+function aligerar(ctx, ancho, alto) {
+  if (!ancho || !alto) return
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(COLOR)
+  const [r, g, b] = m ? [1, 2, 3].map((i) => parseInt(m[i], 16)) : [0, 0, 0]
+  const img = ctx.getImageData(0, 0, ancho, alto)
+  const d = img.data
+  const paso = 255 / (NIVELES_ALFA - 1)
+  for (let i = 0; i < d.length; i += 4) {
+    const a = Math.round(Math.round(d[i + 3] / paso) * paso)
+    d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a
+  }
+  ctx.putImageData(img, 0, 0)
 }
